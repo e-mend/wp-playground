@@ -1,0 +1,23 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "mongodb"
+  url      = env("DATABASE_URL")
+}
+
+// Removed BaileysAuthState model - now using BaileysAuthKey with keyType 'creds' for storing raw credential JSON
+
+model BaileysAuthKey {
+  id        String   @id @default(auto()) @map("_id") @db.ObjectId
+  sessionId String
+  keyType   String // e.g., 'app-state-sync-key', 'pre-key', etc.
+  keyId     String // the specific ID for this key
+  value     String // JSON string of the key data
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([sessionId, keyType, keyId])
+  @@map("baileys_auth_keys")
+}
