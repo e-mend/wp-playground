@@ -3,10 +3,14 @@ import makeWASocket, {
   BaileysEventMap,
   Browsers,
 } from 'baileys';
-import { useMongoDBAuthState } from '../auth/use-mongodb-auth-state';
+import {
+  useMongoDBAuthState,
+  clearSessionData,
+} from '../auth/use-mongodb-auth-state';
 import { BaileysEventMapKeys } from './baileys-types';
 import * as changeCase from 'change-case';
 import { Logger } from '@nestjs/common';
+import P from 'pino';
 import { WPCActions } from './wp.actions';
 import { ILogger } from 'baileys/lib/Utils/logger';
 import QRCode from 'qrcode';
@@ -16,6 +20,9 @@ export type WPClientType = typeof WPClient;
 
 export class WPClient extends WPCActions {
   private groupCache: NodeCache = new NodeCache();
+  private retryCount: number = 0;
+  private maxRetries: number = 3;
+  private authState: any;
 
   constructor(sessionId: string = 'default') {
     super(sessionId);
@@ -25,43 +32,50 @@ export class WPClient extends WPCActions {
    * Base function to initialize the WhatsApp client
    */
   async initialize(): Promise<void> {
-    const state = await useMongoDBAuthState(this.sessionId);
+    try {
+      this.authState = await useMongoDBAuthState(this.sessionId);
 
-    this.socket = makeWASocket({
-      browser: Browsers.windows('Desktop'),
-      auth: state.state,
-      logger: {
-        level: 'info',
-        child: () => ({
-          level: 'info',
-          child: () => this as unknown as ILogger,
-          trace: (...args: any[]) => Logger.verbose(args),
-          info: (...args: any[]) => Logger.log(args),
-          debug: (...args: any[]) => Logger.debug(args),
-          warn: (...args: any[]) => Logger.warn(args),
-          error: (...args: any[]) => Logger.error(args),
-        }),
-        trace: (...args: any[]) => Logger.verbose(args),
-        info: (...args: any[]) => Logger.log(args),
-        debug: (...args: any[]) => Logger.debug(args),
-        warn: (...args: any[]) => Logger.warn(args),
-        error: (...args: any[]) => Logger.error(args),
-      },
-      cachedGroupMetadata: (jid) => Promise.resolve(this.groupCache.get(jid)),
-      shouldSyncHistoryMessage: () => false,
-    });
+      Logger.log(`Initializing WhatsApp client for session: ${this.sessionId}`);
+      Logger.debug('Auth state credentials:', {
+        hasNoiseKey: !!this.authState.state.creds.noiseKey,
+        hasNoiseKeyPublic: !!this.authState.state.creds.noiseKey?.public,
+        hasNoiseKeyPrivate: !!this.authState.state.creds.noiseKey?.private,
+        hasSignedIdentityKey: !!this.authState.state.creds.signedIdentityKey,
+        noiseKeyPublicType:
+          this.authState.state.creds.noiseKey?.public?.constructor?.name,
+        noiseKeyPrivateType:
+          this.authState.state.creds.noiseKey?.private?.constructor?.name,
+        isNoiseKeyPublicBuffer: Buffer.isBuffer(
+          this.authState.state.creds.noiseKey?.public,
+        ),
+        isNoiseKeyPrivateBuffer: Buffer.isBuffer(
+          this.authState.state.creds.noiseKey?.private,
+        ),
+      });
 
-    this.prepareEvents();
+      this.socket = makeWASocket({
+        browser: Browsers.windows('Desktop'),
+        auth: this.authState.state,
+        logger: P(),
+        cachedGroupMetadata: (jid) => Promise.resolve(this.groupCache.get(jid)),
+        shouldSyncHistoryMessage: () => false,
+      });
+
+      this.prepareEvents();
+    } catch (error) {
+      Logger.error('Error initializing WhatsApp client:', error);
+      throw error;
+    }
   }
 
   prepareEvents(): void {
     for (const event of BaileysEventMapKeys) {
       const eventName = changeCase.pascalCase(event);
       const fullEventName = `on${eventName}`;
-      Logger.log(`Event: ${fullEventName}`);
       const handler = this[fullEventName as keyof this];
 
       if (typeof handler === 'function') {
+        Logger.log(`Event: ${fullEventName}`);
         this.socket.ev.on(event, (eventData) => {
           (handler as (data: any) => void).call(this, eventData);
         });
@@ -77,10 +91,64 @@ export class WPClient extends WPCActions {
   }
 
   /**
+   * Handle connection close with retry logic
+   */
+  private async handleConnectionClose(
+    connection: BaileysEventMap['connection.update'],
+  ): Promise<void> {
+    const lastDisconnect = connection.lastDisconnect;
+    const errorMessage = lastDisconnect?.error?.message || '';
+
+    const isAuthError =
+      errorMessage.includes(
+        "Cannot read properties of undefined (reading 'public')",
+      ) ||
+      errorMessage.includes('processHandshake') ||
+      errorMessage.includes('noise-handler') ||
+      errorMessage.includes('ERR_INVALID_ARG_TYPE') ||
+      errorMessage.includes('must be of type string or an instance of Buffer');
+
+    if (isAuthError) {
+      Logger.warn('Authentication error detected, clearing session data...');
+      await clearSessionData(this.sessionId);
+      // Reset retry count for auth errors
+      this.retryCount = 0;
+    }
+
+    if (this.retryCount < this.maxRetries) {
+      this.retryCount++;
+      Logger.warn(
+        `Connection closed. Attempting retry ${this.retryCount}/${this.maxRetries}...`,
+      );
+
+      // Wait for a few seconds before retrying
+      await new Promise((resolve) => setTimeout(resolve, 5000));
+
+      try {
+        await this.initialize();
+        Logger.log(`Retry ${this.retryCount} successful`);
+      } catch (error) {
+        Logger.error(`Retry ${this.retryCount} failed:`, error);
+
+        if (this.retryCount >= this.maxRetries) {
+          Logger.error(
+            'Maximum retry attempts reached. Stopping reconnection attempts.',
+          );
+        }
+      }
+    } else {
+      Logger.error(
+        'Maximum retry attempts reached. Connection will not be retried.',
+      );
+    }
+  }
+
+  /**
    * Event handlers
    */
-  onMessageUpsert(message: BaileysEventMap['messages.upsert']): void {
+  onMessagesUpsert(message: BaileysEventMap['messages.upsert']): void {
     Logger.log(`Message:`, message);
+    console.log(message);
   }
 
   async onConnectionUpdate(
@@ -95,11 +163,26 @@ export class WPClient extends WPCActions {
       });
       Logger.log(`QR Code:\n${qrString}`);
     }
+
+    if (connection.connection && connection.connection === 'close') {
+      Logger.log('Connection closed');
+      await this.handleConnectionClose(connection);
+    }
+
+    if (connection.connection && connection.connection === 'open') {
+      Logger.log('Connection opened successfully');
+      this.retryCount = 0;
+    }
   }
 
   async onCredsUpdate(creds: BaileysEventMap['creds.update']): Promise<void> {
-    Logger.log(creds);
-    const state = await useMongoDBAuthState(this.sessionId);
-    await state.saveCreds(creds as AuthenticationCreds);
+    Logger.debug('Received credentials update:', creds);
+    if (this.authState) {
+      await this.authState.saveCreds(creds as AuthenticationCreds);
+    } else {
+      Logger.warn('Auth state not available, reinitializing...');
+      const state = await useMongoDBAuthState(this.sessionId);
+      await state.saveCreds(creds as AuthenticationCreds);
+    }
   }
 }
