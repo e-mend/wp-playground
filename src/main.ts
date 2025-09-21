@@ -10,7 +10,7 @@ async function bootstrap() {
   Logger.log(`Application is running on: ${await app.getUrl()}`);
 
   // Initialize WhatsApp Client
-  const wpClient = new WPClient('default');
+  const wpClient = WPClient.getInstance('default');
   await wpClient.initialize();
 }
 bootstrap().catch((error) => {

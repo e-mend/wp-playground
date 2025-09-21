@@ -2,6 +2,8 @@ import { WASocket } from 'baileys';
 import path from 'path';
 import axios from 'axios';
 import fs from 'fs';
+import type { SendTextMessageConfig } from './baileys-types';
+import { Logger } from '@nestjs/common';
 // import { Logger } from '@nestjs/common';
 
 export class WPCActions {
@@ -15,7 +17,6 @@ export class WPCActions {
   /**
    * Basic functions to interact with the WhatsApp client
    */
-
   private async downloadProfilePicture({
     profilePicUrl,
     returnType,
@@ -63,6 +64,17 @@ export class WPCActions {
     } catch (error) {
       console.error('Error downloading profile picture:', error);
       return undefined;
+    }
+  }
+
+  async sendTextMessage({ message, to }: SendTextMessageConfig) {
+    try {
+      Logger.log(`Sending text message to ${to}: ${message}`);
+      await this.socket.sendMessage(to, {
+        text: message,
+      });
+    } catch (error) {
+      Logger.error(`Error sending text message to ${to}: ${error}`);
     }
   }
 }

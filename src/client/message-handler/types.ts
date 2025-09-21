@@ -1,3 +1,6 @@
+import { WPClient } from '../wp.client';
+import { WAMessage } from 'baileys';
+
 export type GeneralHandlerConfig = {
   shouldSaveMessage: boolean;
   adminSessionId: string;
@@ -22,3 +25,8 @@ export const ephemeralMessageTypes = [
   'viewOnceMessageV2Extension',
   'editedMessage',
 ];
+
+export type TextMessageConfig = {
+  isAdmin: boolean;
+  message: WAMessage;
+};

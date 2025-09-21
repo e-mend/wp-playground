@@ -1,3 +1,4 @@
+import { Injectable, OnModuleInit, OnModuleDestroy } from '@nestjs/common';
 import makeWASocket, {
   AuthenticationCreds,
   BaileysEventMap,
@@ -22,17 +23,28 @@ import { toPlain } from 'src/Utils';
 
 export type WPClientType = typeof WPClient;
 
-export class WPClient extends WPCActions {
+export class WPClient
+  extends WPCActions
+  implements OnModuleInit, OnModuleDestroy
+{
   private groupCache: NodeCache = new NodeCache();
   private retryCount: number = 0;
   private maxRetries: number = 3;
   private authState: any;
   private generalHandler: GeneralHandler;
   private prisma: PrismaClient;
+  private static instance: WPClient;
 
   constructor(sessionId: string = 'default') {
     super(sessionId);
     this.prisma = new PrismaClient();
+  }
+
+  public static getInstance(sessionId: string = 'default'): WPClient {
+    if (!WPClient.instance) {
+      WPClient.instance = new WPClient(sessionId);
+    }
+    return WPClient.instance;
   }
 
   /**
@@ -57,6 +69,15 @@ export class WPClient extends WPCActions {
       Logger.error('Error initializing WhatsApp client:', error);
       throw error;
     }
+  }
+
+  async onModuleInit(): Promise<void> {
+    await this.initialize();
+  }
+
+  async onModuleDestroy(): Promise<void> {
+    await this.logout();
+    await this.prisma.$disconnect();
   }
 
   prepareEvents(): void {

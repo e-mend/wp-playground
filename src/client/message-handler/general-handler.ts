@@ -3,6 +3,7 @@ import { GeneralHandlerConfig, shouldSaveMessageTypes } from './types';
 import { PrismaClient } from '@prisma/client';
 import { Logger } from '@nestjs/common';
 import { toPlain } from 'src/Utils';
+import { TextMessage } from './text-message';
 
 export class GeneralHandler {
   private shouldSaveMessage: boolean = false;
@@ -16,6 +17,12 @@ export class GeneralHandler {
   }
 
   async handle(message: WAMessage) {
+    if (TextMessage.isTextMessage(message)) {
+      await new TextMessage({
+        isAdmin: message.key.fromMe === true,
+        message,
+      }).handle();
+    }
     if (this.shouldSaveMessage) {
       await this.saveMessage(message);
     }

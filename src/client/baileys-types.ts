@@ -31,3 +31,8 @@ export const BaileysEventMapKeys: BaileysEvent[] = [
   'newsletter-participants.update',
   'newsletter-settings.update',
 ];
+
+export type SendTextMessageConfig = {
+  message: string;
+  to: string;
+};
