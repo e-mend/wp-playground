@@ -7,8 +7,6 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
-// Removed BaileysAuthState model - now using BaileysAuthKey with keyType 'creds' for storing raw credential JSON
-
 model BaileysAuthKey {
   id        String   @id @default(auto()) @map("_id") @db.ObjectId
   sessionId String
@@ -20,4 +18,46 @@ model BaileysAuthKey {
 
   @@unique([sessionId, keyType, keyId])
   @@map("baileys_auth_keys")
+}
+
+model Contact {
+  id           String   @id @default(auto()) @map("_id") @db.ObjectId
+  pushName     String?
+  jid          String?
+  verifiedName String?
+  imgUrl       String?
+  status       String?
+  lid          String?
+  raw          Json
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+}
+
+model Chat {
+  id           String   @id @default(auto()) @map("_id") @db.ObjectId
+  pushName     String?
+  jid          String?
+  lid          String?
+  pn           String?
+  description  String?
+  isGroup      Boolean
+  participants Json?
+  waChatId     String
+  raw          Json
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+}
+
+model Message {
+  id        String   @id @default(auto()) @map("_id") @db.ObjectId
+  from      String
+  to        String
+  timestamp String
+  type      String
+  waMsgId   String
+  raw       Json
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("messages")
 }

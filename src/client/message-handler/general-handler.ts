@@ -1,0 +1,69 @@
+import { WAMessage } from 'baileys';
+import { GeneralHandlerConfig, shouldSaveMessageTypes } from './types';
+import { PrismaClient } from '@prisma/client';
+import { Logger } from '@nestjs/common';
+import { toPlain } from 'src/Utils';
+
+export class GeneralHandler {
+  private shouldSaveMessage: boolean = false;
+  private prisma: PrismaClient;
+  private adminSessionId: string;
+
+  constructor({ shouldSaveMessage, adminSessionId }: GeneralHandlerConfig) {
+    this.shouldSaveMessage = shouldSaveMessage;
+    this.prisma = new PrismaClient();
+    this.adminSessionId = adminSessionId;
+  }
+
+  async handle(message: WAMessage) {
+    if (this.shouldSaveMessage) {
+      await this.saveMessage(message);
+    }
+  }
+
+  async saveMessage(message: WAMessage) {
+    try {
+      const innerMsg = message.message;
+      if (
+        innerMsg &&
+        Object.keys(innerMsg).some((key) =>
+          shouldSaveMessageTypes.includes(key),
+        )
+      ) {
+        await this.prisma.message.create({
+          data: {
+            ...this.getMessageInfo(message),
+            raw: toPlain(message),
+          },
+        });
+      }
+    } catch (error) {
+      Logger.error(`Error on saveMessage:`, error);
+    }
+  }
+
+  private getMessageInfo(message: WAMessage) {
+    return {
+      from:
+        message.key.senderLid ||
+        message.key.participantLid ||
+        message.key.remoteJid ||
+        'unknown',
+      to:
+        message.key.participantLid ||
+        message.key.senderLid ||
+        message.key.remoteJid ||
+        'unknown',
+      timestamp: (message.messageTimestamp || Date.now()).toString(),
+      type: this.getMessageType(message) || 'unknown',
+      waMsgId: message.key.server_id || message.key.id || 'unknown',
+    };
+  }
+
+  private getMessageType(message: WAMessage) {
+    if (!message.message) return 'none';
+    return Object.keys(message.message).find((key) =>
+      shouldSaveMessageTypes.includes(key),
+    );
+  }
+}

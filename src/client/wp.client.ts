@@ -2,6 +2,8 @@ import makeWASocket, {
   AuthenticationCreds,
   BaileysEventMap,
   Browsers,
+  Chat,
+  Contact,
 } from 'baileys';
 import {
   useMongoDBAuthState,
@@ -12,9 +14,11 @@ import * as changeCase from 'change-case';
 import { Logger } from '@nestjs/common';
 import P from 'pino';
 import { WPCActions } from './wp.actions';
-import { ILogger } from 'baileys/lib/Utils/logger';
 import QRCode from 'qrcode';
 import NodeCache from 'node-cache';
+import { GeneralHandler } from './message-handler/general-handler';
+import { PrismaClient } from '@prisma/client';
+import { toPlain } from 'src/Utils';
 
 export type WPClientType = typeof WPClient;
 
@@ -23,9 +27,12 @@ export class WPClient extends WPCActions {
   private retryCount: number = 0;
   private maxRetries: number = 3;
   private authState: any;
+  private generalHandler: GeneralHandler;
+  private prisma: PrismaClient;
 
   constructor(sessionId: string = 'default') {
     super(sessionId);
+    this.prisma = new PrismaClient();
   }
 
   /**
@@ -36,29 +43,13 @@ export class WPClient extends WPCActions {
       this.authState = await useMongoDBAuthState(this.sessionId);
 
       Logger.log(`Initializing WhatsApp client for session: ${this.sessionId}`);
-      Logger.debug('Auth state credentials:', {
-        hasNoiseKey: !!this.authState.state.creds.noiseKey,
-        hasNoiseKeyPublic: !!this.authState.state.creds.noiseKey?.public,
-        hasNoiseKeyPrivate: !!this.authState.state.creds.noiseKey?.private,
-        hasSignedIdentityKey: !!this.authState.state.creds.signedIdentityKey,
-        noiseKeyPublicType:
-          this.authState.state.creds.noiseKey?.public?.constructor?.name,
-        noiseKeyPrivateType:
-          this.authState.state.creds.noiseKey?.private?.constructor?.name,
-        isNoiseKeyPublicBuffer: Buffer.isBuffer(
-          this.authState.state.creds.noiseKey?.public,
-        ),
-        isNoiseKeyPrivateBuffer: Buffer.isBuffer(
-          this.authState.state.creds.noiseKey?.private,
-        ),
-      });
 
       this.socket = makeWASocket({
         browser: Browsers.windows('Desktop'),
         auth: this.authState.state,
         logger: P(),
         cachedGroupMetadata: (jid) => Promise.resolve(this.groupCache.get(jid)),
-        shouldSyncHistoryMessage: () => false,
+        shouldSyncHistoryMessage: () => true,
       });
 
       this.prepareEvents();
@@ -74,8 +65,10 @@ export class WPClient extends WPCActions {
       const fullEventName = `on${eventName}`;
       const handler = this[fullEventName as keyof this];
 
+      Logger.log(
+        `Event: \x1b[33m${fullEventName}\x1b[0m : \x1b[${typeof handler === 'function' ? '37mtrue' : '31mfalse'}\x1b[0m`,
+      );
       if (typeof handler === 'function') {
-        Logger.log(`Event: ${fullEventName}`);
         this.socket.ev.on(event, (eventData) => {
           (handler as (data: any) => void).call(this, eventData);
         });
@@ -111,7 +104,6 @@ export class WPClient extends WPCActions {
     if (isAuthError) {
       Logger.warn('Authentication error detected, clearing session data...');
       await clearSessionData(this.sessionId);
-      // Reset retry count for auth errors
       this.retryCount = 0;
     }
 
@@ -121,7 +113,6 @@ export class WPClient extends WPCActions {
         `Connection closed. Attempting retry ${this.retryCount}/${this.maxRetries}...`,
       );
 
-      // Wait for a few seconds before retrying
       await new Promise((resolve) => setTimeout(resolve, 5000));
 
       try {
@@ -146,10 +137,48 @@ export class WPClient extends WPCActions {
   /**
    * Event handlers
    */
-  onMessagesUpsert(message: BaileysEventMap['messages.upsert']): void {
+  async onMessagesUpsert(
+    message: BaileysEventMap['messages.upsert'],
+  ): Promise<void> {
     Logger.log(`Message:`, message);
-    console.log(message);
+    for (const msg of message.messages) {
+      await this.generalHandler.handle(msg);
+    }
   }
+
+  async onMessagingHistorySet(
+    history: BaileysEventMap['messaging-history.set'],
+  ): Promise<void> {
+    Logger.log(`Messaging History:`, history);
+
+    try {
+      for (const msg of history.messages) {
+        await this.generalHandler.saveMessage(msg);
+      }
+
+      for (const chat of history.chats) {
+        await this.saveChat(chat);
+      }
+
+      for (const contact of history.contacts) {
+        await this.saveContact(contact);
+      }
+    } catch (error) {
+      Logger.error(`Error onMessagingHistorySet:`, error);
+    }
+  }
+
+  // async onChatsUpsert(chats: BaileysEventMap['chats.upsert']): Promise<void> {
+  //   Logger.log(`Chats:`, chats);
+  //   for (const chat of chats) {
+  //     const chat = await prisma.chat.create({
+  //       data: {
+  //         sessionId: this.sessionId,
+  //         raw: chat,
+  //       },
+  //     });
+  //   }
+  // }
 
   async onConnectionUpdate(
     connection: BaileysEventMap['connection.update'],
@@ -164,14 +193,23 @@ export class WPClient extends WPCActions {
       Logger.log(`QR Code:\n${qrString}`);
     }
 
-    if (connection.connection && connection.connection === 'close') {
+    if (connection.connection === 'close') {
       Logger.log('Connection closed');
       await this.handleConnectionClose(connection);
     }
 
-    if (connection.connection && connection.connection === 'open') {
+    if (connection.connection === 'open') {
       Logger.log('Connection opened successfully');
       this.retryCount = 0;
+    }
+
+    if (connection.connection === 'connecting') {
+      Logger.log('Connection connecting');
+      // Logger.log('Socket user:', this.socket.user);
+      // this.generalHandler = new GeneralHandler({
+      //   shouldSaveMessage: true,
+      //   adminSessionId: this.socket.user?.id || '',
+      // });
     }
   }
 
@@ -184,5 +222,55 @@ export class WPClient extends WPCActions {
       const state = await useMongoDBAuthState(this.sessionId);
       await state.saveCreds(creds as AuthenticationCreds);
     }
+  }
+
+  /**
+   * Random data handlers
+   */
+  private async saveChat(chat: Chat): Promise<void> {
+    const chatJid = chat.newJid || chat.oldJid;
+    const chatLid = chat.accountLid || chat.lidJid;
+    const waChatId = chat.id;
+    let isGroup = false;
+    let groupItens = {};
+
+    if (
+      chatJid?.includes('@g.us') ||
+      waChatId.includes('@g.us') ||
+      chatLid?.includes('@g.us')
+    ) {
+      isGroup = true;
+      groupItens = {
+        description: chat.description,
+        participants: chat.participant,
+      };
+    }
+
+    await this.prisma.chat.create({
+      data: {
+        isGroup,
+        pushName: chat.name,
+        jid: chatJid,
+        lid: chatLid,
+        pn: chat.pnJid,
+        waChatId,
+        raw: toPlain(chat),
+        ...groupItens,
+      },
+    });
+  }
+
+  private async saveContact(contact: Contact): Promise<void> {
+    await this.prisma.contact.create({
+      data: {
+        pushName: contact.name,
+        jid: contact.jid,
+        verifiedName: contact.verifiedName,
+        imgUrl: contact.imgUrl,
+        status: contact.status,
+        lid: contact.lid,
+        raw: toPlain(contact),
+      },
+    });
   }
 }
