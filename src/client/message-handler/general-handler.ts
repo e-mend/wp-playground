@@ -43,17 +43,16 @@ export class GeneralHandler {
   }
 
   private getMessageInfo(message: WAMessage) {
+    const anyJid =
+      message.key.remoteJid ||
+      message.key.participant ||
+      message.key.participantLid ||
+      message.key.senderLid ||
+      message.key.senderPn ||
+      'unknown';
     return {
-      from:
-        message.key.senderLid ||
-        message.key.participantLid ||
-        message.key.remoteJid ||
-        'unknown',
-      to:
-        message.key.participantLid ||
-        message.key.senderLid ||
-        message.key.remoteJid ||
-        'unknown',
+      from: message.key.fromMe === true ? this.adminSessionId : anyJid,
+      to: message.key.fromMe === true ? anyJid : this.adminSessionId,
       timestamp: (message.messageTimestamp || Date.now()).toString(),
       type: this.getMessageType(message) || 'unknown',
       waMsgId: message.key.server_id || message.key.id || 'unknown',

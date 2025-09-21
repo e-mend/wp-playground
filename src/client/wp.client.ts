@@ -183,7 +183,7 @@ export class WPClient extends WPCActions {
   async onConnectionUpdate(
     connection: BaileysEventMap['connection.update'],
   ): Promise<void> {
-    Logger.log(connection);
+    Logger.log('Connection Update:', connection);
     if (connection.qr && typeof connection.qr === 'string') {
       // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-member-access
       const qrString: string = await QRCode.toString(connection.qr, {
@@ -205,11 +205,16 @@ export class WPClient extends WPCActions {
 
     if (connection.connection === 'connecting') {
       Logger.log('Connection connecting');
-      // Logger.log('Socket user:', this.socket.user);
-      // this.generalHandler = new GeneralHandler({
-      //   shouldSaveMessage: true,
-      //   adminSessionId: this.socket.user?.id || '',
-      // });
+      Logger.log('Socket user:', this.socket.user);
+
+      if (!this.socket.user?.id) {
+        return;
+      }
+
+      this.generalHandler = new GeneralHandler({
+        shouldSaveMessage: true,
+        adminSessionId: this.socket.user.id.removeMiddle() || '',
+      });
     }
   }
 
