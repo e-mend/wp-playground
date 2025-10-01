@@ -6,6 +6,36 @@ import './String';
 
 async function bootstrap() {
   const app = await NestFactory.create(AppModule);
+
+  // Graceful shutdown handlers
+  process.on('SIGINT', async () => {
+    Logger.log('Received SIGINT, shutting down gracefully...');
+    await WPClient.destroyInstance('default');
+    await app.close();
+    process.exit(0);
+  });
+
+  process.on('SIGTERM', async () => {
+    Logger.log('Received SIGTERM, shutting down gracefully...');
+    await WPClient.destroyInstance('default');
+    await app.close();
+    process.exit(0);
+  });
+
+  process.on('uncaughtException', async (error) => {
+    Logger.error('Uncaught Exception:', error);
+    await WPClient.destroyInstance('default');
+    await app.close();
+    process.exit(1);
+  });
+
+  process.on('unhandledRejection', async (reason, promise) => {
+    Logger.error('Unhandled Rejection at:', promise, 'reason:', reason);
+    await WPClient.destroyInstance('default');
+    await app.close();
+    process.exit(1);
+  });
+
   await app.listen(process.env.PORT ?? 3000);
   Logger.log(`Application is running on: ${await app.getUrl()}`);
 

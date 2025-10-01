@@ -53,9 +53,8 @@ export class GeneralHandler {
     const anyJid =
       message.key.remoteJid ||
       message.key.participant ||
-      message.key.participantLid ||
-      message.key.senderLid ||
-      message.key.senderPn ||
+      message.key?.participant ||
+      message.key?.participantAlt ||
       'unknown';
     return {
       from: message.key.fromMe === true ? this.adminSessionId : anyJid,

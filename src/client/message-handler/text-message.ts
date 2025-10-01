@@ -34,12 +34,10 @@ export class TextMessage {
 
   private getTo() {
     return (
-      this.message.key.remoteJid ||
-      this.message.key.participant ||
-      this.message.key.id ||
-      this.message.key.senderLid ||
-      this.message.key.participantLid ||
-      this.message.key.senderPn ||
+      this.message.key?.remoteJid ||
+      this.message.key?.participant ||
+      this.message.key?.id ||
+      this.message.key?.participantAlt ||
       null
     );
   }

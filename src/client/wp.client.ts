@@ -33,7 +33,9 @@ export class WPClient
   private authState: any;
   private generalHandler: GeneralHandler;
   private prisma: PrismaClient;
-  private static instance: WPClient;
+  private static instances: Map<string, WPClient> = new Map();
+  private isConnecting: boolean = false;
+  private isShuttingDown: boolean = false;
 
   constructor(sessionId: string = 'default') {
     super(sessionId);
@@ -41,16 +43,56 @@ export class WPClient
   }
 
   public static getInstance(sessionId: string = 'default'): WPClient {
-    if (!WPClient.instance) {
-      WPClient.instance = new WPClient(sessionId);
+    if (!WPClient.instances.has(sessionId)) {
+      WPClient.instances.set(sessionId, new WPClient(sessionId));
     }
-    return WPClient.instance;
+    return WPClient.instances.get(sessionId)!;
+  }
+
+  public static async destroyInstance(
+    sessionId: string = 'default',
+  ): Promise<void> {
+    const instance = WPClient.instances.get(sessionId);
+    if (instance) {
+      await instance.destroy();
+      WPClient.instances.delete(sessionId);
+    }
+  }
+
+  private async destroy(): Promise<void> {
+    this.isShuttingDown = true;
+    try {
+      // if (this.socket) {
+      //   await this.socket.logout();
+      // }
+      this.authState.clearSession();
+    } catch (error) {
+      Logger.warn('Error during socket logout:', error);
+    }
   }
 
   /**
    * Base function to initialize the WhatsApp client
    */
   async initialize(): Promise<void> {
+    if (this.isConnecting || this.isShuttingDown) {
+      Logger.warn(
+        'Already connecting or shutting down, skipping initialization',
+      );
+      return;
+    }
+
+    // if (this.socket) {
+    //   Logger.warn('Socket already exists, cleaning up before reinitializing');
+    //   try {
+    //     await this.socket.logout();
+    //   } catch (error) {
+    //     Logger.warn('Error during socket cleanup:', error);
+    //   }
+    // }
+
+    this.isConnecting = true;
+
     try {
       this.authState = await useMongoDBAuthState(this.sessionId);
 
@@ -61,13 +103,17 @@ export class WPClient
         auth: this.authState.state,
         logger: P(),
         cachedGroupMetadata: (jid) => Promise.resolve(this.groupCache.get(jid)),
-        shouldSyncHistoryMessage: () => true,
+        shouldSyncHistoryMessage: () => false,
+        // Add connection timeout
+        connectTimeoutMs: 60000,
       });
 
       this.prepareEvents();
     } catch (error) {
       Logger.error('Error initializing WhatsApp client:', error);
       throw error;
+    } finally {
+      this.isConnecting = false;
     }
   }
 
@@ -76,8 +122,7 @@ export class WPClient
   }
 
   async onModuleDestroy(): Promise<void> {
-    await this.logout();
-    await this.prisma.$disconnect();
+    // await this.destroy();
   }
 
   prepareEvents(): void {
@@ -112,6 +157,7 @@ export class WPClient
   ): Promise<void> {
     const lastDisconnect = connection.lastDisconnect;
     const errorMessage = lastDisconnect?.error?.message || '';
+    const statusCode = (lastDisconnect?.error as any)?.output?.statusCode;
 
     const isAuthError =
       errorMessage.includes(
@@ -122,9 +168,21 @@ export class WPClient
       errorMessage.includes('ERR_INVALID_ARG_TYPE') ||
       errorMessage.includes('must be of type string or an instance of Buffer');
 
-    if (isAuthError) {
+    const isConflictError =
+      errorMessage.includes('Stream Errored (conflict)') || statusCode === 440;
+
+    if (isConflictError) {
+      Logger.warn(
+        'Session conflict detected - another instance may be running',
+      );
+      Logger.warn('Clearing session data and waiting longer before retry...');
+      // await clearSessionData(this.sessionId);
+      this.retryCount = 0;
+
+      await new Promise((resolve) => setTimeout(resolve, 15000));
+    } else if (isAuthError) {
       Logger.warn('Authentication error detected, clearing session data...');
-      await clearSessionData(this.sessionId);
+      // await clearSessionData(this.sessionId);
       this.retryCount = 0;
     }
 
@@ -134,7 +192,9 @@ export class WPClient
         `Connection closed. Attempting retry ${this.retryCount}/${this.maxRetries}...`,
       );
 
-      await new Promise((resolve) => setTimeout(resolve, 5000));
+      // Use different retry delays based on error type
+      const retryDelay = isConflictError ? 20000 : 5000;
+      await new Promise((resolve) => setTimeout(resolve, retryDelay));
 
       try {
         await this.initialize();
@@ -143,14 +203,18 @@ export class WPClient
         Logger.error(`Retry ${this.retryCount} failed:`, error);
 
         if (this.retryCount >= this.maxRetries) {
+          await this.destroy();
+          await this.initialize();
           Logger.error(
-            'Maximum retry attempts reached. Stopping reconnection attempts.',
+            'Maximum retry attempts reached. Stopping reconnection attempts and creating a new session.',
           );
         }
       }
     } else {
+      await this.destroy();
+      await this.initialize();
       Logger.error(
-        'Maximum retry attempts reached. Connection will not be retried.',
+        'Maximum retry attempts reached. Connection will not be retried and creating a new session.',
       );
     }
   }
@@ -205,6 +269,7 @@ export class WPClient
     connection: BaileysEventMap['connection.update'],
   ): Promise<void> {
     Logger.log('Connection Update:', connection);
+    Logger.log('Number:', this.socket?.user?.id.removeMiddle());
     if (connection.qr && typeof connection.qr === 'string') {
       // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-member-access
       const qrString: string = await QRCode.toString(connection.qr, {
@@ -290,7 +355,7 @@ export class WPClient
     await this.prisma.contact.create({
       data: {
         pushName: contact.name,
-        jid: contact.jid,
+        jid: contact.id,
         verifiedName: contact.verifiedName,
         imgUrl: contact.imgUrl,
         status: contact.status,

@@ -6,7 +6,7 @@ export const BaileysEventMapKeys: BaileysEvent[] = [
   'messaging-history.set',
   'chats.upsert',
   'chats.update',
-  'chats.phoneNumberShare',
+  // 'chats.phoneNumberShare',
   'chats.delete',
   'presence.update',
   'contacts.upsert',
