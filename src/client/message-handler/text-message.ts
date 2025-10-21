@@ -1,6 +1,7 @@
 import type { WAMessage } from 'baileys';
 import { WPClient } from '../wp.client';
 import type { TextMessageConfig } from './types';
+import axios from 'axios';
 
 export class TextMessage {
   private readonly client: WPClient;
@@ -25,8 +26,15 @@ export class TextMessage {
     const message = this.getMessage();
     const to = this.getTo();
     if (message && to && message.startsWith('@lua')) {
+      const response = await axios.post(`http://localhost:11434/api/generate`, {
+        prompt: message,
+        model: 'gemma3:1b',
+        stream: false,
+      });
+      console.log(response.data);
+      const responseText = response.data.response;
       await this.client.sendTextMessage({
-        message: `!lua:${this.message.key.fromMe ? 'Admin' : 'User'}${message}`,
+        message: `!lua:${this.message.key.fromMe ? 'Admin' : 'User'}${responseText}`,
         to,
       });
     }

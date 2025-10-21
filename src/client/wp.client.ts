@@ -327,7 +327,7 @@ export class WPClient
 
     if (
       chatJid?.includes('@g.us') ||
-      waChatId.includes('@g.us') ||
+      waChatId?.includes('@g.us') ||
       chatLid?.includes('@g.us')
     ) {
       isGroup = true;
@@ -344,7 +344,7 @@ export class WPClient
         jid: chatJid,
         lid: chatLid,
         pn: chat.pnJid,
-        waChatId,
+        waChatId: waChatId || '',
         raw: toPlain(chat),
         ...groupItens,
       },
