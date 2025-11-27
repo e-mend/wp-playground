@@ -1,9 +1,17 @@
-import { WAMessage } from 'baileys';
+import {
+  downloadMediaMessage,
+  getContentType,
+  normalizeMessageContent,
+  WAMessage,
+  extensionForMediaMessage,
+} from 'baileys';
 import { GeneralHandlerConfig, shouldSaveMessageTypes } from './types';
 import { PrismaClient } from '@prisma/client';
 import { Logger } from '@nestjs/common';
 import { toPlain } from 'src/Utils';
 import { TextMessage } from './text-message';
+import { createWriteStream } from 'fs';
+import { join } from 'path';
 
 export class GeneralHandler {
   private shouldSaveMessage: boolean = false;
@@ -25,6 +33,46 @@ export class GeneralHandler {
     }
     if (this.shouldSaveMessage) {
       await this.saveMessage(message);
+    }
+
+    const normalizedContent = normalizeMessageContent(message as any);
+    console.log('normalizedContent', normalizedContent);
+    const messageType = getContentType(normalizedContent as any);
+    const mediaTypes = [
+      'imageMessage',
+      'documentMessage',
+      'videoMessage',
+      'audioMessage',
+      'stickerMessage',
+    ];
+
+    if (messageType && mediaTypes.includes(messageType)) {
+      try {
+        // Download the media
+        const buffer = await downloadMediaMessage(message, 'buffer', {});
+
+        let extension = '.bin';
+        try {
+          extension = extensionForMediaMessage(normalizedContent as any);
+        } catch (e) {
+          const extensionMap: Record<string, string> = {
+            imageMessage: '.jpg',
+            videoMessage: '.mp4',
+            audioMessage: '.ogg',
+            documentMessage: '.pdf',
+            stickerMessage: '.webp',
+          };
+          extension = extensionMap[messageType] || '.bin';
+        }
+
+        const filename = `${message.key.id}.${extension}`;
+        const filepath = join('./downloads', filename);
+        const writeStream = createWriteStream(filepath);
+        writeStream.write(buffer);
+        writeStream.end();
+      } catch (error) {
+        console.error('Error downloading media:', error);
+      }
     }
   }
 

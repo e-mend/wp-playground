@@ -21,9 +21,9 @@ export class TextMessage {
   }
 
   async handle() {
-    // if (!this.isAdmin) {
-    //   return;
-    // }
+    if (!this.isAdmin) {
+      return;
+    }
     const message = this.getMessage();
     const to = this.getTo();
     if (message && to && message.startsWith('@lua')) {
