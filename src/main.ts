@@ -3,8 +3,17 @@ import { AppModule } from './app.module';
 import { WPClient } from './client/wp.client';
 import { Logger } from '@nestjs/common';
 import './String';
+import { existsSync, mkdirSync } from 'fs';
+import { join } from 'path';
 
 async function bootstrap() {
+  // Create downloads folder if it doesn't exist
+  const downloadsDir = join(process.cwd(), 'downloads');
+  if (!existsSync(downloadsDir)) {
+    mkdirSync(downloadsDir, { recursive: true });
+    Logger.log(`Created downloads directory: ${downloadsDir}`);
+  }
+
   const app = await NestFactory.create(AppModule);
 
   // Graceful shutdown handlers

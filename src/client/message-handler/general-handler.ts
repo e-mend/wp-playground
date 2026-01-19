@@ -4,6 +4,7 @@ import {
   normalizeMessageContent,
   WAMessage,
   extensionForMediaMessage,
+  WAMessageContent,
 } from 'baileys';
 import { GeneralHandlerConfig, shouldSaveMessageTypes } from './types';
 import { PrismaClient } from '@prisma/client';
@@ -35,9 +36,12 @@ export class GeneralHandler {
       await this.saveMessage(message);
     }
 
-    const normalizedContent = normalizeMessageContent(message as any);
+    // Check if it's a view once message
+    const isViewOnce = message.key.isViewOnce === true;
+    
+    const normalizedContent = normalizeMessageContent(message.message);
     console.log('normalizedContent', normalizedContent);
-    const messageType = getContentType(normalizedContent as any);
+    const messageType = getContentType(normalizedContent);
     const mediaTypes = [
       'imageMessage',
       'documentMessage',
@@ -46,7 +50,12 @@ export class GeneralHandler {
       'stickerMessage',
     ];
 
+    console.log('messageType', messageType, 'isViewOnce:', isViewOnce);
     if (messageType && mediaTypes.includes(messageType)) {
+      if (isViewOnce) {
+        Logger.log('📸 View Once media detected!');
+      }
+      console.log('Downloading media:', messageType);
       try {
         // Download the media
         const buffer = await downloadMediaMessage(message, 'buffer', {});
@@ -65,13 +74,16 @@ export class GeneralHandler {
           extension = extensionMap[messageType] || '.bin';
         }
 
-        const filename = `${message.key.id}.${extension}`;
-        const filepath = join('./downloads', filename);
+        // Add view_once prefix if it's a view once message
+        const prefix = isViewOnce ? 'view_once_' : '';
+        const filename = `${prefix}${message.key.id}.${extension}`;
+        const filepath = join(process.cwd(), 'downloads', filename);
         const writeStream = createWriteStream(filepath);
         writeStream.write(buffer);
         writeStream.end();
+        Logger.log(`✅ ${isViewOnce ? 'View once' : 'Regular'} media saved: ${filename}`);
       } catch (error) {
-        console.error('Error downloading media:', error);
+        Logger.error('Error downloading media:', error);
       }
     }
   }
