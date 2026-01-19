@@ -25,7 +25,7 @@
     "@nestjs/platform-express": "^11.0.1",
     "@prisma/client": "^6.16.0",
     "axios": "^1.12.2",
-    "baileys": "^7.0.0-rc.9",
+    "baileys": "github:WhiskeySockets/Baileys#master",
     "change-case": "^5.4.4",
     "node-cache": "^5.1.2",
     "pino": "^9.10.0",

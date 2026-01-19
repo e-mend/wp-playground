@@ -99,7 +99,7 @@ export class WPClient
       Logger.log(`Initializing WhatsApp client for session: ${this.sessionId}`);
 
       this.socket = makeWASocket({
-        browser: Browsers.windows('Desktop'),
+        // browser: Browsers.windows('Desktop'),
         auth: this.authState.state,
         logger: P(),
         cachedGroupMetadata: (jid) => Promise.resolve(this.groupCache.get(jid)),

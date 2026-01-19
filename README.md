@@ -31,7 +31,67 @@
 $ npm install
 ```
 
-## Compile and run the project
+## Environment Configuration
+
+Create a `.env` file in the root directory with the following variables:
+
+```env
+DATABASE_URL=mongodb://admin:password@localhost:27017/wp-playground?authSource=admin&replicaSet=rs0
+NODE_ENV=development
+PORT=3000
+```
+
+## Docker Setup (Recommended)
+
+### Production Mode
+
+Run the application with MongoDB using Docker Compose:
+
+```bash
+# Build and start all services
+$ docker-compose up -d
+
+# View logs
+$ docker-compose logs -f app
+
+# Stop all services
+$ docker-compose down
+
+# Stop and remove volumes (warning: deletes all data)
+$ docker-compose down -v
+```
+
+### Development Mode
+
+For development with hot-reload:
+
+```bash
+# Build and start in development mode
+$ docker-compose -f docker-compose.yml -f docker-compose.dev.yml up -d
+
+# View logs
+$ docker-compose logs -f app
+
+# Stop services
+$ docker-compose -f docker-compose.yml -f docker-compose.dev.yml down
+```
+
+### Prisma Commands in Docker
+
+```bash
+# Run Prisma migrations
+$ docker-compose exec app npx prisma db push
+
+# Generate Prisma Client
+$ docker-compose exec app npx prisma generate
+
+# Open Prisma Studio
+$ docker-compose exec app npx prisma studio
+```
+
+## Local Development (Without Docker)
+
+Make sure MongoDB is running locally with replica set enabled.
 
 ```bash
 # development
