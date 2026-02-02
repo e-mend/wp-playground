@@ -9,8 +9,8 @@ export class TextMessage {
   private readonly message: WAMessage;
   private readonly isAdmin: boolean;
 
-  constructor({ isAdmin, message }: TextMessageConfig) {
-    this.client = WPClient.getInstance();
+  constructor({ isAdmin, message, client }: TextMessageConfig) {
+    this.client = client;
     this.isAdmin = isAdmin;
     this.message = message;
   }

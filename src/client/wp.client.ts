@@ -33,7 +33,6 @@ export class WPClient
   private authState: any;
   private generalHandler: GeneralHandler;
   private prisma: PrismaClient;
-  private static instances: Map<string, WPClient> = new Map();
   private isConnecting: boolean = false;
   private isShuttingDown: boolean = false;
 
@@ -42,24 +41,7 @@ export class WPClient
     this.prisma = new PrismaClient();
   }
 
-  public static getInstance(sessionId: string = 'default'): WPClient {
-    if (!WPClient.instances.has(sessionId)) {
-      WPClient.instances.set(sessionId, new WPClient(sessionId));
-    }
-    return WPClient.instances.get(sessionId)!;
-  }
-
-  public static async destroyInstance(
-    sessionId: string = 'default',
-  ): Promise<void> {
-    const instance = WPClient.instances.get(sessionId);
-    if (instance) {
-      await instance.destroy();
-      WPClient.instances.delete(sessionId);
-    }
-  }
-
-  private async destroy(): Promise<void> {
+  public async destroy(): Promise<void> {
     this.isShuttingDown = true;
     try {
       // if (this.socket) {
@@ -118,7 +100,7 @@ export class WPClient
   }
 
   async onModuleInit(): Promise<void> {
-    await this.initialize();
+    // await this.initialize();
   }
 
   async onModuleDestroy(): Promise<void> {
@@ -300,6 +282,7 @@ export class WPClient
       this.generalHandler = new GeneralHandler({
         shouldSaveMessage: true,
         adminSessionId: this.socket.user.id.removeMiddle() || '',
+        client: this,
       });
     }
   }

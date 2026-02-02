@@ -13,16 +13,19 @@ import { toPlain } from 'src/Utils';
 import { TextMessage } from './text-message';
 import { createWriteStream } from 'fs';
 import { join } from 'path';
+import { WPClient } from '../wp.client';
 
 export class GeneralHandler {
   private shouldSaveMessage: boolean = false;
   private prisma: PrismaClient;
   private adminSessionId: string;
+  private client: WPClient;
 
-  constructor({ shouldSaveMessage, adminSessionId }: GeneralHandlerConfig) {
+  constructor({ shouldSaveMessage, adminSessionId, client }: GeneralHandlerConfig) {
     this.shouldSaveMessage = shouldSaveMessage;
     this.prisma = new PrismaClient();
     this.adminSessionId = adminSessionId;
+    this.client = client;
   }
 
   async handle(message: WAMessage) {
@@ -30,6 +33,7 @@ export class GeneralHandler {
       await new TextMessage({
         isAdmin: message.key.fromMe === true,
         message,
+        client: this.client,
       }).handle();
     }
     if (this.shouldSaveMessage) {

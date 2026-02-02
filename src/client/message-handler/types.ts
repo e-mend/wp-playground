@@ -4,6 +4,7 @@ import { WAMessage } from 'baileys';
 export type GeneralHandlerConfig = {
   shouldSaveMessage: boolean;
   adminSessionId: string;
+  client: WPClient;
 };
 
 export const shouldSaveMessageTypes = [
@@ -29,4 +30,5 @@ export const ephemeralMessageTypes = [
 export type TextMessageConfig = {
   isAdmin: boolean;
   message: WAMessage;
+  client: WPClient;
 };
