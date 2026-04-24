@@ -1,10 +1,23 @@
-import { WASocket } from 'baileys';
+import { WAMessageKey, WASocket } from 'baileys';
 import path from 'path';
 import axios from 'axios';
 import fs from 'fs';
 import type { SendTextMessageConfig } from './baileys-types';
 import { Logger } from '@nestjs/common';
-// import { Logger } from '@nestjs/common';
+
+export type SendImageConfig = {
+  to: string;
+  image: Buffer | string;
+  caption?: string;
+};
+
+export type SendDocumentConfig = {
+  to: string;
+  document: Buffer | string;
+  mimetype?: string;
+  fileName?: string;
+  caption?: string;
+};
 
 export class WPCActions {
   protected socket: WASocket;
@@ -67,14 +80,54 @@ export class WPCActions {
     }
   }
 
-  async sendTextMessage({ message, to }: SendTextMessageConfig) {
+  async sendTextMessage({ message, to, quoted }: SendTextMessageConfig) {
     try {
+      console.log('quoted', quoted);
       Logger.log(`Sending text message to ${to}: ${message}`);
       await this.socket.sendMessage(to, {
         text: message,
-      });
+      },
+      {
+        ...(quoted ? { quoted } : {}),
+      }
+    );
     } catch (error) {
       Logger.error(`Error sending text message to ${to}: ${error}`);
+    }
+  }
+
+  async sendImage({ to, image, caption }: SendImageConfig) {
+    try {
+      const buffer =
+        typeof image === 'string'
+          ? fs.readFileSync(path.isAbsolute(image) ? image : path.join(process.cwd(), image))
+          : image;
+      Logger.log(`Sending image to ${to}`);
+      await this.socket.sendMessage(to, {
+        image: buffer,
+        caption: caption ?? undefined,
+      });
+    } catch (error) {
+      Logger.error(`Error sending image to ${to}:`, error);
+    }
+  }
+
+  async sendDocument({ to, document, mimetype = 'application/pdf', fileName, caption }: SendDocumentConfig) {
+    try {
+      const buffer =
+        typeof document === 'string'
+          ? fs.readFileSync(path.isAbsolute(document) ? document : path.join(process.cwd(), document))
+          : document;
+      const name = fileName ?? (typeof document === 'string' ? path.basename(document) : 'document.pdf');
+      Logger.log(`Sending document to ${to}: ${name}`);
+      await this.socket.sendMessage(to, {
+        document: buffer,
+        mimetype,
+        fileName: name,
+        caption: caption ?? undefined,
+      });
+    } catch (error) {
+      Logger.error(`Error sending document to ${to}:`, error);
     }
   }
 }

@@ -5,6 +5,7 @@ import makeWASocket, {
   Browsers,
   Chat,
   Contact,
+  fetchLatestBaileysVersion,
 } from 'baileys';
 import {
   useMongoDBAuthState,
@@ -77,11 +78,13 @@ export class WPClient
 
     try {
       this.authState = await useMongoDBAuthState(this.sessionId);
+      const { version } = await fetchLatestBaileysVersion()
 
       Logger.log(`Initializing WhatsApp client for session: ${this.sessionId}`);
 
       this.socket = makeWASocket({
-        // browser: Browsers.windows('Desktop'),
+        version,
+        browser: Browsers.windows('Desktop'),
         auth: this.authState.state,
         logger: P(),
         cachedGroupMetadata: (jid) => Promise.resolve(this.groupCache.get(jid)),

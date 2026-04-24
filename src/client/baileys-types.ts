@@ -1,4 +1,4 @@
-import { BaileysEvent } from 'baileys';
+import { BaileysEvent, type WAMessage } from 'baileys';
 
 export const BaileysEventMapKeys: BaileysEvent[] = [
   'connection.update',
@@ -35,4 +35,5 @@ export const BaileysEventMapKeys: BaileysEvent[] = [
 export type SendTextMessageConfig = {
   message: string;
   to: string;
+  quoted?: WAMessage;
 };
