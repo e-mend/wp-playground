@@ -88,7 +88,7 @@ export class WPClient
         auth: this.authState.state,
         logger: P(),
         cachedGroupMetadata: (jid) => Promise.resolve(this.groupCache.get(jid)),
-        shouldSyncHistoryMessage: () => false,
+        shouldSyncHistoryMessage: () => true,
         // Add connection timeout
         connectTimeoutMs: 60000,
       });
@@ -222,16 +222,16 @@ export class WPClient
     Logger.log(`Messaging History:`, history);
 
     try {
-      for (const msg of history.messages) {
-        await this.generalHandler.saveMessage(msg);
-      }
+      // for (const msg of history.messages) {
+      //   await this.generalHandler.saveMessage(msg);
+      // }
 
       for (const chat of history.chats) {
         await this.saveChat(chat);
       }
 
       for (const contact of history.contacts) {
-        await this.saveContact(contact);
+        await this.upsertContact(contact);
       }
     } catch (error) {
       Logger.error(`Error onMessagingHistorySet:`, error);
@@ -241,12 +241,7 @@ export class WPClient
   // async onChatsUpsert(chats: BaileysEventMap['chats.upsert']): Promise<void> {
   //   Logger.log(`Chats:`, chats);
   //   for (const chat of chats) {
-  //     const chat = await prisma.chat.create({
-  //       data: {
-  //         sessionId: this.sessionId,
-  //         raw: chat,
-  //       },
-  //     });
+  //     await this.saveChat(chat);
   //   }
   // }
 
@@ -301,6 +296,20 @@ export class WPClient
     }
   }
 
+  async onContactsUpsert(contacts: BaileysEventMap['contacts.upsert']): Promise<void> {
+    Logger.log(`Contacts:`, contacts);
+    for (const contact of contacts) {
+      await this.upsertContact(contact);
+    }
+  }
+
+  async onContactsUpdate(contacts: BaileysEventMap['contacts.update']): Promise<void> {
+    Logger.log(`Contacts:`, contacts);
+    for (const contact of contacts) {
+      await this.upsertContact(contact);
+    }
+  }
+
   /**
    * Random data handlers
    */
@@ -337,16 +346,33 @@ export class WPClient
     });
   }
 
-  private async saveContact(contact: Contact): Promise<void> {
-    await this.prisma.contact.create({
-      data: {
-        pushName: contact.name,
+  private async upsertContact(contact: Partial<Contact>): Promise<void> {
+    if (!contact.id) {
+      return;
+    }
+
+    const pushName = contact.name ?? contact.notify;
+
+    await this.prisma.contact.upsert({
+      where: { jid: contact.id },
+      update: {
+        ...(pushName !== undefined && { pushName }),
+        ...(contact.verifiedName !== undefined && {
+          verifiedName: contact.verifiedName,
+        }),
+        ...(contact.imgUrl !== undefined && { imgUrl: contact.imgUrl }),
+        ...(contact.status !== undefined && { status: contact.status }),
+        ...(contact.lid !== undefined && { lid: contact.lid }),
+        raw: toPlain(contact) as object,
+      },
+      create: {
+        pushName,
         jid: contact.id,
         verifiedName: contact.verifiedName,
-        imgUrl: contact.imgUrl,
+        imgUrl: contact.imgUrl ?? undefined,
         status: contact.status,
         lid: contact.lid,
-        raw: toPlain(contact),
+        raw: toPlain(contact) as object,
       },
     });
   }

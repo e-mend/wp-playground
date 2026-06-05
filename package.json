@@ -27,6 +27,7 @@
     "axios": "^1.12.2",
     "baileys": "github:WhiskeySockets/Baileys#master",
     "change-case": "^5.4.4",
+    "imapflow": "^1.3.3",
     "node-cache": "^5.1.2",
     "pino": "^9.10.0",
     "qrcode": "^1.5.4",

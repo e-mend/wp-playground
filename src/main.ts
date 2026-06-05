@@ -15,9 +15,10 @@ async function bootstrap() {
   }
 
   const app = await NestFactory.create(AppModule);
-  
-  // Initialize WhatsApp Client
-  const wpClient = new WPClient('default');
+
+  // Initialize WhatsApp Client (use the DI-managed instance so it is shared
+  // with controllers/providers that inject WPClient).
+  const wpClient = app.get(WPClient);
   await wpClient.initialize();
 
   // Graceful shutdown handlers

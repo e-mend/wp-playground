@@ -36,60 +36,60 @@ export class GeneralHandler {
         client: this.client,
       }).handle();
     }
-    if (this.shouldSaveMessage) {
-      await this.saveMessage(message);
-    }
+    // if (this.shouldSaveMessage) {
+    //   await this.saveMessage(message);
+    // }
 
     // Check if it's a view once message
-    const isViewOnce = message.key.isViewOnce === true;
+    // const isViewOnce = message.key.isViewOnce === true;
     
-    const normalizedContent = normalizeMessageContent(message.message);
-    console.log('normalizedContent', normalizedContent);
-    const messageType = getContentType(normalizedContent);
-    const mediaTypes = [
-      'imageMessage',
-      'documentMessage',
-      'videoMessage',
-      'audioMessage',
-      'stickerMessage',
-    ];
+    // const normalizedContent = normalizeMessageContent(message.message);
+    // console.log('normalizedContent', normalizedContent);
+    // const messageType = getContentType(normalizedContent);
+    // const mediaTypes = [
+    //   'imageMessage',
+    //   'documentMessage',
+    //   'videoMessage',
+    //   'audioMessage',
+    //   'stickerMessage',
+    // ];
 
-    console.log('messageType', messageType, 'isViewOnce:', isViewOnce);
-    if (messageType && mediaTypes.includes(messageType)) {
-      if (isViewOnce) {
-        Logger.log('📸 View Once media detected!');
-      }
-      console.log('Downloading media:', messageType);
-      try {
-        // Download the media
-        const buffer = await downloadMediaMessage(message, 'buffer', {});
+    // console.log('messageType', messageType, 'isViewOnce:', isViewOnce);
+    // if (messageType && mediaTypes.includes(messageType)) {
+    //   if (isViewOnce) {
+    //     Logger.log('📸 View Once media detected!');
+    //   }
+    //   console.log('Downloading media:', messageType);
+    //   try {
+    //     // Download the media
+    //     const buffer = await downloadMediaMessage(message, 'buffer', {});
 
-        let extension = '.bin';
-        try {
-          extension = extensionForMediaMessage(normalizedContent as any);
-        } catch (e) {
-          const extensionMap: Record<string, string> = {
-            imageMessage: '.jpg',
-            videoMessage: '.mp4',
-            audioMessage: '.ogg',
-            documentMessage: '.pdf',
-            stickerMessage: '.webp',
-          };
-          extension = extensionMap[messageType] || '.bin';
-        }
+    //     let extension = '.bin';
+    //     try {
+    //       extension = extensionForMediaMessage(normalizedContent as any);
+    //     } catch (e) {
+    //       const extensionMap: Record<string, string> = {
+    //         imageMessage: '.jpg',
+    //         videoMessage: '.mp4',
+    //         audioMessage: '.ogg',
+    //         documentMessage: '.pdf',
+    //         stickerMessage: '.webp',
+    //       };
+    //       extension = extensionMap[messageType] || '.bin';
+    //     }
 
-        // Add view_once prefix if it's a view once message
-        const prefix = isViewOnce ? 'view_once_' : '';
-        const filename = `${prefix}${message.key.id}.${extension}`;
-        const filepath = join(process.cwd(), 'downloads', filename);
-        const writeStream = createWriteStream(filepath);
-        writeStream.write(buffer);
-        writeStream.end();
-        Logger.log(`✅ ${isViewOnce ? 'View once' : 'Regular'} media saved: ${filename}`);
-      } catch (error) {
-        Logger.error('Error downloading media:', error);
-      }
-    }
+    //     // Add view_once prefix if it's a view once message
+    //     const prefix = isViewOnce ? 'view_once_' : '';
+    //     const filename = `${prefix}${message.key.id}.${extension}`;
+    //     const filepath = join(process.cwd(), 'downloads', filename);
+    //     const writeStream = createWriteStream(filepath);
+    //     writeStream.write(buffer);
+    //     writeStream.end();
+    //     Logger.log(`✅ ${isViewOnce ? 'View once' : 'Regular'} media saved: ${filename}`);
+    //   } catch (error) {
+    //     Logger.error('Error downloading media:', error);
+    //   }
+    // }
   }
 
   async saveMessage(message: WAMessage) {

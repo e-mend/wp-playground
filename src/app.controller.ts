@@ -1,12 +1,80 @@
-import { Controller, Get } from '@nestjs/common';
+import {
+  BadRequestException,
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  HttpStatus,
+  Logger,
+  Post,
+} from '@nestjs/common';
 import { AppService } from './app.service';
+import { WPClient } from './client/wp.client';
+import { EmailService } from './email/email.service';
+import type {
+  EmailDeliveryResult,
+  EmailPayload,
+  TwoFactorEmailPayload,
+} from './email/email.types';
+
+interface WhatsappPayload {
+  to: string;
+  message: string;
+}
 
 @Controller()
 export class AppController {
-  constructor(private readonly appService: AppService) {}
+  private readonly logger = new Logger(AppController.name);
+
+  constructor(
+    private readonly appService: AppService,
+    private readonly wpClient: WPClient,
+    private readonly emailService: EmailService,
+  ) {}
 
   @Get()
   getHello(): string {
     return this.appService.getHello();
+  }
+
+  @Post('whatsapp')
+  @HttpCode(HttpStatus.ACCEPTED)
+  async sendWhatsapp(@Body() payload: WhatsappPayload): Promise<void> {
+    const to = payload.to.includes('@')
+      ? payload.to
+      : `${payload.to}@s.whatsapp.net`;
+
+    this.logger.log(`Dispatching WhatsApp message to ${to}`);
+    await this.wpClient.sendTextMessage({ to, message: payload.message });
+  }
+
+  @Post('email')
+  @HttpCode(HttpStatus.ACCEPTED)
+  async sendEmail(
+    @Body() payload: EmailPayload,
+  ): Promise<EmailDeliveryResult> {
+    if (!payload?.to || !payload.subject || !payload.message) {
+      throw new BadRequestException(
+        '`to`, `subject` and `message` are required',
+      );
+    }
+
+    this.logger.log(
+      `Dispatching email to ${payload.to} (subject="${payload.subject}")`,
+    );
+    return this.emailService.sendEmail(payload);
+  }
+
+  @Post('email/two-factor')
+  @HttpCode(HttpStatus.ACCEPTED)
+  async sendTwoFactorCode(
+    @Body() payload: TwoFactorEmailPayload,
+  ): Promise<EmailDeliveryResult> {
+    if (!payload?.to || !payload.code) {
+      throw new BadRequestException('`to` and `code` are required');
+    }
+
+    this.logger.log(`Dispatching two-factor code to ${payload.to}`);
+    return this.emailService.sendTwoFactorCode(payload);
   }
 }

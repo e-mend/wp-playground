@@ -23,7 +23,8 @@ model BaileysAuthKey {
 model Contact {
   id           String   @id @default(auto()) @map("_id") @db.ObjectId
   pushName     String?
-  jid          String?
+  /** Baileys Contact.id (PN @s.whatsapp.net or @lid); used as stable upsert key */
+  jid          String?  @unique
   verifiedName String?
   imgUrl       String?
   status       String?
