@@ -1,0 +1,237 @@
+{
+  "info": {
+    "_postman_id": "0b2c9f4e-7a1d-4f4a-9b8a-1d2c3e4f5a6b",
+    "name": "wp-playground",
+    "description": "HTTP endpoints exposed by the wp-playground NestJS service: health, WhatsApp dispatch, email dispatch, and the in-memory Test Mode toggle.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:3000",
+      "type": "string"
+    },
+    {
+      "key": "phoneNumber",
+      "value": "5511999999999",
+      "type": "string",
+      "description": "WhatsApp recipient. Either a bare number (will be suffixed with @s.whatsapp.net server-side) or a full JID like 5511999999999@s.whatsapp.net."
+    },
+    {
+      "key": "emailTo",
+      "value": "recipient@example.com",
+      "type": "string"
+    }
+  ],
+  "item": [
+    {
+      "name": "Health",
+      "item": [
+        {
+          "name": "GET / (hello)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/",
+              "host": ["{{baseUrl}}"],
+              "path": [""]
+            },
+            "description": "Returns 'Hello World!' — a simple liveness check."
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "WhatsApp",
+      "item": [
+        {
+          "name": "POST /whatsapp (send text)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"to\": \"{{phoneNumber}}\",\n  \"message\": \"Hello from Postman \"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/whatsapp",
+              "host": ["{{baseUrl}}"],
+              "path": ["whatsapp"]
+            },
+            "description": "Dispatch a WhatsApp text message via the connected Baileys socket.\n\nBody fields:\n- `to` (string, required): bare phone (e.g. `5511999999999`) or full JID (`...@s.whatsapp.net`).\n- `message` (string, required): the text to send.\n\nResponse: HTTP 202 with no body."
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Email",
+      "item": [
+        {
+          "name": "POST /email (generic)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"to\": \"{{emailTo}}\",\n  \"subject\": \"Hello from wp-playground\",\n  \"message\": \"This is a test email sent from Postman.\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/email",
+              "host": ["{{baseUrl}}"],
+              "path": ["email"]
+            },
+            "description": "Send a generic email via the IMAP-backed EmailService.\n\nBody fields:\n- `to` (string, required)\n- `subject` (string, required)\n- `message` (string, required)\n\nResponse: HTTP 202 with `EmailDeliveryResult` JSON: `{ mailbox, uid?, uidValidity?, seq? }`."
+          },
+          "response": []
+        },
+        {
+          "name": "POST /email/two-factor",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"to\": \"{{emailTo}}\",\n  \"code\": \"123456\",\n  \"expiresInMinutes\": 5\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/email/two-factor",
+              "host": ["{{baseUrl}}"],
+              "path": ["email", "two-factor"]
+            },
+            "description": "Send a two-factor authentication code email.\n\nBody fields:\n- `to` (string, required)\n- `code` (string, required)\n- `expiresInMinutes` (number, optional)\n\nResponse: HTTP 202 with `EmailDeliveryResult` JSON."
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Test Mode",
+      "item": [
+        {
+          "name": "GET /test-mode (state)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/test-mode",
+              "host": ["{{baseUrl}}"],
+              "path": ["test-mode"]
+            },
+            "description": "Return the current in-memory Test Mode state: `{ enabled, to, message, lastSentAt, sendCount }`."
+          },
+          "response": []
+        },
+        {
+          "name": "POST /test-mode — enable (custom message)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"enabled\": true,\n  \"to\": \"{{phoneNumber}}\",\n  \"message\": \"Custom test ping from Postman\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/test-mode",
+              "host": ["{{baseUrl}}"],
+              "path": ["test-mode"]
+            },
+            "description": "Enable Test Mode using an explicit message. While enabled, the service sends the message to `to` every 10 minutes via the WhatsApp client (cron `EVERY_10_MINUTES`).\n\nBody fields:\n- `enabled` (boolean, required): `true` to enable.\n- `to` (string, required when enabling): bare phone or full JID.\n- `message` (string, optional): the text used for every tick."
+          },
+          "response": []
+        },
+        {
+          "name": "POST /test-mode — enable (Gemini Jung quote)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"enabled\": true,\n  \"to\": \"{{phoneNumber}}\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/test-mode",
+              "host": ["{{baseUrl}}"],
+              "path": ["test-mode"]
+            },
+            "description": "Enable Test Mode without a `message`. The service asks Gemini (`gemini-2.5-flash-lite`) for a random Carl Jung quote and uses that as the recurring text. If `GEMINI_API_KEY` is unset or the call fails, it falls back to `\"Testing ping every 10 minutes\"`."
+          },
+          "response": []
+        },
+        {
+          "name": "POST /test-mode — disable",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"enabled\": false\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/test-mode",
+              "host": ["{{baseUrl}}"],
+              "path": ["test-mode"]
+            },
+            "description": "Disable Test Mode. The cron still ticks every 10 minutes but no-ops while disabled."
+          },
+          "response": []
+        },
+        {
+          "name": "POST /test-mode/gemini — probe Gemini",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"prompt\": \"return a random carl jung quote\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/test-mode/gemini",
+              "host": ["{{baseUrl}}"],
+              "path": ["test-mode", "gemini"]
+            },
+            "description": "Diagnostic endpoint that runs an arbitrary prompt through `GeminiService.generateMessageDetailed` and returns full status info — useful to verify `GEMINI_API_KEY`, model availability, and surface API errors.\n\nBody (all optional):\n- `prompt` (string): defaults to `\"return a random carl jung quote\"`.\n- `model` (string): defaults to `gemini-2.5-flash-lite`.\n\nResponse (HTTP 200 in all cases):\n```\n{\n  \"prompt\": \"...\",\n  \"ok\": true|false,\n  \"available\": true|false,   // false when GEMINI_API_KEY is unset\n  \"model\": \"gemini-2.5-flash-lite\",\n  \"text\": \"...\" | null,\n  \"error\": null | \"<error message>\"\n}\n```"
+          },
+          "response": []
+        }
+      ]
+    }
+  ]
+}
