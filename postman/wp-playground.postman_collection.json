@@ -2,7 +2,7 @@
   "info": {
     "_postman_id": "0b2c9f4e-7a1d-4f4a-9b8a-1d2c3e4f5a6b",
     "name": "wp-playground",
-    "description": "HTTP endpoints exposed by the wp-playground NestJS service: health, WhatsApp dispatch, email dispatch, and the in-memory Test Mode toggle.",
+    "description": "HTTP endpoints exposed by the wp-playground NestJS service: health, WhatsApp dispatch, email dispatch, the in-memory Test Mode toggle, and the encrypted Secure Transport channel used by service-app to ship sensitive payloads (2FA codes) for delivery.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "variable": [
@@ -21,6 +21,36 @@
       "key": "emailTo",
       "value": "recipient@example.com",
       "type": "string"
+    },
+    {
+      "key": "secureTransportSecret",
+      "value": "replace-me-with-openssl-rand-hex-32-output",
+      "type": "string",
+      "description": "Pre-shared secret used to encrypt secure-transport envelopes. MUST exactly match SECURE_TRANSPORT_SECRET in the wp-playground server's .env (and service-app's .env)."
+    },
+    {
+      "key": "dispatchChannel",
+      "value": "email",
+      "type": "string",
+      "description": "Channel the secure dispatch should use: 'email' or 'whatsapp'."
+    },
+    {
+      "key": "dispatchTo",
+      "value": "recipient@example.com",
+      "type": "string",
+      "description": "Recipient for the secure dispatch (e-mail address or phone number depending on dispatchChannel)."
+    },
+    {
+      "key": "dispatchCode",
+      "value": "123456",
+      "type": "string",
+      "description": "The 6-digit 2FA code to deliver. Replace before running 'POST /secure/dispatch'."
+    },
+    {
+      "key": "secureEnvelopeBody",
+      "value": "",
+      "type": "string",
+      "description": "Populated automatically by the pre-request script of 'POST /secure/dispatch'. Holds the JSON-encoded { v, iv, tag, ciphertext } envelope."
     }
   ],
   "item": [
@@ -228,6 +258,121 @@
               "path": ["test-mode", "gemini"]
             },
             "description": "Diagnostic endpoint that runs an arbitrary prompt through `GeminiService.generateMessageDetailed` and returns full status info — useful to verify `GEMINI_API_KEY`, model availability, and surface API errors.\n\nBody (all optional):\n- `prompt` (string): defaults to `\"return a random carl jung quote\"`.\n- `model` (string): defaults to `gemini-2.5-flash-lite`.\n\nResponse (HTTP 200 in all cases):\n```\n{\n  \"prompt\": \"...\",\n  \"ok\": true|false,\n  \"available\": true|false,   // false when GEMINI_API_KEY is unset\n  \"model\": \"gemini-2.5-flash-lite\",\n  \"text\": \"...\" | null,\n  \"error\": null | \"<error message>\"\n}\n```"
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Secure Transport",
+      "description": "Encrypted channel between service-app and wp-playground. Bodies are always AES-256-GCM envelopes; the controller decrypts, verifies freshness + nonce, then dispatches via WhatsApp or e-mail.",
+      "item": [
+        {
+          "name": "POST /secure/dispatch (two-factor)",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Builds an AES-256-GCM envelope from the dispatch* collection variables",
+                  "// and stores it in {{secureEnvelopeBody}} for the request body to consume.",
+                  "//",
+                  "// Requires node-forge (shipped with modern Postman). If require() fails in",
+                  "// your Postman version, set {{secureEnvelopeBody}} manually — see the request",
+                  "// description for a Node CLI snippet that produces the same envelope.",
+                  "",
+                  "let forge;",
+                  "try {",
+                  "    forge = require('node-forge');",
+                  "} catch (err) {",
+                  "    console.warn('[secure-dispatch] node-forge not available in this Postman build:', err.message);",
+                  "    console.warn('Falling back to the existing {{secureEnvelopeBody}} value (set it manually).');",
+                  "    return;",
+                  "}",
+                  "",
+                  "const secret = pm.collectionVariables.get('secureTransportSecret');",
+                  "if (!secret || secret.length < 16) {",
+                  "    throw new Error('Set {{secureTransportSecret}} (>= 16 chars) to match the server.');",
+                  "}",
+                  "",
+                  "const md = forge.md.sha256.create();",
+                  "md.update(secret, 'utf8');",
+                  "const key = md.digest().getBytes();",
+                  "",
+                  "const iv = forge.random.getBytesSync(12);",
+                  "",
+                  "const data = {",
+                  "    kind: 'two-factor',",
+                  "    channel: pm.collectionVariables.get('dispatchChannel') || 'email',",
+                  "    to: pm.collectionVariables.get('dispatchTo') || '',",
+                  "    code: pm.collectionVariables.get('dispatchCode') || '000000',",
+                  "    expiresInMinutes: 10",
+                  "};",
+                  "",
+                  "const payload = {",
+                  "    issuedAt: new Date().toISOString(),",
+                  "    nonce: forge.util.bytesToHex(forge.random.getBytesSync(16)),",
+                  "    data",
+                  "};",
+                  "",
+                  "const plaintext = forge.util.createBuffer(JSON.stringify(payload), 'utf8');",
+                  "",
+                  "const cipher = forge.cipher.createCipher('AES-GCM', key);",
+                  "cipher.start({ iv: iv, tagLength: 128 });",
+                  "cipher.update(plaintext);",
+                  "cipher.finish();",
+                  "",
+                  "const ciphertext = cipher.output.getBytes();",
+                  "const tag = cipher.mode.tag.getBytes();",
+                  "",
+                  "const envelope = {",
+                  "    v: 1,",
+                  "    iv: forge.util.encode64(iv),",
+                  "    tag: forge.util.encode64(tag),",
+                  "    ciphertext: forge.util.encode64(ciphertext)",
+                  "};",
+                  "",
+                  "pm.collectionVariables.set('secureEnvelopeBody', JSON.stringify(envelope));",
+                  "console.log('[secure-dispatch] envelope ready for', data.channel, '->', data.to);"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 202', () => pm.expect(pm.response.code).to.eql(202));",
+                  "",
+                  "const json = pm.response.json();",
+                  "pm.test('Ack reports delivery', () => {",
+                  "    pm.expect(json).to.have.property('status');",
+                  "    pm.expect(json).to.have.property('channel');",
+                  "    pm.expect(json).to.have.property('kind', 'two-factor');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{{secureEnvelopeBody}}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/secure/dispatch",
+              "host": ["{{baseUrl}}"],
+              "path": ["secure", "dispatch"]
+            },
+            "description": "Accepts an encrypted dispatch envelope and delivers the contained 2FA code via the requested channel.\n\n## Wire shape\n\nBody is **always** an AES-256-GCM envelope (never plaintext):\n\n```\n{\n  \"v\": 1,\n  \"iv\": \"<base64, 12 bytes>\",\n  \"tag\": \"<base64, 16 bytes>\",\n  \"ciphertext\": \"<base64 of encrypted JSON>\"\n}\n```\n\nThe ciphertext, once decrypted, is JSON of the form:\n\n```\n{\n  \"issuedAt\": \"<ISO 8601>\",\n  \"nonce\": \"<hex, >= 16 bytes>\",\n  \"data\": {\n    \"kind\": \"two-factor\",\n    \"channel\": \"email\" | \"whatsapp\",\n    \"to\": \"...\",\n    \"code\": \"...\",\n    \"expiresInMinutes\": 10\n  }\n}\n```\n\n## How this request builds the envelope\n\nThe pre-request script reads the `secureTransportSecret`, `dispatchChannel`, `dispatchTo` and `dispatchCode` collection variables and uses `node-forge` to produce the envelope. The result is stored in `{{secureEnvelopeBody}}`, which the raw body references.\n\n## Generating an envelope outside Postman\n\nIf your Postman build doesn't ship `node-forge`, generate one with Node and paste it into `{{secureEnvelopeBody}}`:\n\n```\nnode -e '\n  const c = require(\"crypto\");\n  const secret = process.env.SECURE_TRANSPORT_SECRET;\n  const key = c.createHash(\"sha256\").update(secret).digest();\n  const iv = c.randomBytes(12);\n  const payload = {\n    issuedAt: new Date().toISOString(),\n    nonce: c.randomBytes(16).toString(\"hex\"),\n    data: { kind: \"two-factor\", channel: \"email\", to: \"x@example.com\", code: \"123456\", expiresInMinutes: 10 }\n  };\n  const cipher = c.createCipheriv(\"aes-256-gcm\", key, iv);\n  const ct = Buffer.concat([cipher.update(JSON.stringify(payload), \"utf8\"), cipher.final()]);\n  console.log(JSON.stringify({ v: 1, iv: iv.toString(\"base64\"), tag: cipher.getAuthTag().toString(\"base64\"), ciphertext: ct.toString(\"base64\") }));\n'\n```\n\n## Receiver checks\n\nThe controller will reject the envelope (HTTP 401) if any of these fail: GCM auth tag mismatch, `issuedAt` outside ±5 minutes, nonce already seen within the last 10 minutes. Malformed envelopes return HTTP 400.\n\nResponse (HTTP 202):\n\n```\n{ \"status\": \"delivered\", \"channel\": \"email\" | \"whatsapp\", \"kind\": \"two-factor\" }\n```"
           },
           "response": []
         }
