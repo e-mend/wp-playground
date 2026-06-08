@@ -1,4 +1,4 @@
-import { WAMessageKey, WASocket } from 'baileys';
+import { proto, WAMessageKey, WASocket } from 'baileys';
 import path from 'path';
 import axios from 'axios';
 import fs from 'fs';
@@ -17,6 +17,14 @@ export type SendDocumentConfig = {
   mimetype?: string;
   fileName?: string;
   caption?: string;
+};
+
+export type ButtonsTestVariant = 'buttons' | 'template' | 'interactive';
+
+export type SendButtonsTestConfig = {
+  to: string;
+  /** Restrict to a single variant; omit to send all three. */
+  variants?: ButtonsTestVariant[];
 };
 
 export class WPCActions {
@@ -154,5 +162,177 @@ export class WPCActions {
     } catch (error) {
       Logger.error(`Error sending document to ${to}:`, error);
     }
+  }
+
+  /**
+   * Test whether interactive buttons render on the recipient device.
+   *
+   * `sendMessage` does NOT expose buttons in baileys 7.x, but the wire
+   * protocol still defines `buttonsMessage`, `templateMessage` and
+   * `interactiveMessage`. We hand-build each shape and ship it through
+   * `relayMessage`. WhatsApp generally only renders these for Business /
+   * Cloud-API accounts; on regular personal accounts the recipient usually
+   * sees nothing or just the text fallback. Use this to find which variant
+   * (if any) actually works for a given destination.
+   */
+  async sendButtonsTest({ to, variants }: SendButtonsTestConfig): Promise<void> {
+    const jid = await this.resolveJid(to);
+    const enabled = new Set<ButtonsTestVariant>(
+      variants ?? ['buttons', 'template', 'interactive'],
+    );
+
+    if (enabled.has('buttons')) {
+      await this.sendButtonsVariantPlain(jid);
+      await this.delay(1500);
+    }
+    if (enabled.has('template')) {
+      await this.sendButtonsVariantTemplate(jid);
+      await this.delay(1500);
+    }
+    if (enabled.has('interactive')) {
+      await this.sendButtonsVariantInteractive(jid);
+    }
+  }
+
+  private async sendButtonsVariantPlain(jid: string): Promise<void> {
+    const tag = '[buttons-test:plain]';
+    try {
+      const message: proto.IMessage = {
+        buttonsMessage: {
+          contentText: '[1/3] Plain buttonsMessage — legacy quick-reply buttons',
+          footerText: 'baileys buttons test',
+          headerType: proto.Message.ButtonsMessage.HeaderType.EMPTY,
+          buttons: [
+            {
+              buttonId: 'btn_plain_yes',
+              buttonText: { displayText: 'Yes' },
+              type: proto.Message.ButtonsMessage.Button.Type.RESPONSE,
+            },
+            {
+              buttonId: 'btn_plain_no',
+              buttonText: { displayText: 'No' },
+              type: proto.Message.ButtonsMessage.Button.Type.RESPONSE,
+            },
+            {
+              buttonId: 'btn_plain_maybe',
+              buttonText: { displayText: 'Maybe' },
+              type: proto.Message.ButtonsMessage.Button.Type.RESPONSE,
+            },
+          ],
+        },
+      };
+
+      Logger.log(`${tag} relaying buttonsMessage to ${jid}`);
+      const id = await this.socket.relayMessage(jid, message, {});
+      Logger.log(`${tag} relayed (id=${id})`);
+    } catch (error) {
+      Logger.error(`${tag} failed:`, error);
+    }
+  }
+
+  private async sendButtonsVariantTemplate(jid: string): Promise<void> {
+    const tag = '[buttons-test:template]';
+    try {
+      const message: proto.IMessage = {
+        templateMessage: {
+          hydratedTemplate: {
+            hydratedContentText:
+              '[2/3] templateMessage.hydratedTemplate — quick-reply + URL + call buttons',
+            hydratedFooterText: 'baileys buttons test',
+            hydratedButtons: [
+              {
+                index: 0,
+                quickReplyButton: {
+                  displayText: 'Quick reply',
+                  id: 'btn_template_quick',
+                },
+              },
+              {
+                index: 1,
+                urlButton: {
+                  displayText: 'Open link',
+                  url: 'https://github.com/WhiskeySockets/Baileys',
+                },
+              },
+              {
+                index: 2,
+                callButton: {
+                  displayText: 'Call us',
+                  phoneNumber: '+1 555 010 1234',
+                },
+              },
+            ],
+          },
+        },
+      };
+
+      Logger.log(`${tag} relaying templateMessage to ${jid}`);
+      const id = await this.socket.relayMessage(jid, message, {});
+      Logger.log(`${tag} relayed (id=${id})`);
+    } catch (error) {
+      Logger.error(`${tag} failed:`, error);
+    }
+  }
+
+  private async sendButtonsVariantInteractive(jid: string): Promise<void> {
+    const tag = '[buttons-test:interactive]';
+    try {
+      const message: proto.IMessage = {
+        viewOnceMessage: {
+          message: {
+            interactiveMessage: {
+              header: {
+                title:
+                  '[3/3] interactiveMessage.nativeFlowMessage — Cloud-API style',
+                hasMediaAttachment: false,
+              },
+              body: {
+                text: 'If this renders, the recipient supports Native Flow / interactive buttons (typical of WhatsApp Business / Cloud API).',
+              },
+              footer: {
+                text: 'baileys buttons test',
+              },
+              nativeFlowMessage: {
+                messageVersion: 1,
+                buttons: [
+                  {
+                    name: 'quick_reply',
+                    buttonParamsJson: JSON.stringify({
+                      display_text: 'Confirm',
+                      id: 'btn_interactive_confirm',
+                    }),
+                  },
+                  {
+                    name: 'cta_url',
+                    buttonParamsJson: JSON.stringify({
+                      display_text: 'Open link',
+                      url: 'https://github.com/WhiskeySockets/Baileys',
+                      merchant_url: 'https://github.com/WhiskeySockets/Baileys',
+                    }),
+                  },
+                  {
+                    name: 'cta_call',
+                    buttonParamsJson: JSON.stringify({
+                      display_text: 'Call us',
+                      phone_number: '+15550101234',
+                    }),
+                  },
+                ],
+              },
+            },
+          },
+        },
+      };
+
+      Logger.log(`${tag} relaying interactiveMessage to ${jid}`);
+      const id = await this.socket.relayMessage(jid, message, {});
+      Logger.log(`${tag} relayed (id=${id})`);
+    } catch (error) {
+      Logger.error(`${tag} failed:`, error);
+    }
+  }
+
+  private delay(ms: number): Promise<void> {
+    return new Promise((resolve) => setTimeout(resolve, ms));
   }
 }
