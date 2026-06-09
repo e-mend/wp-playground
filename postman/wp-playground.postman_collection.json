@@ -123,7 +123,44 @@
               "host": ["{{baseUrl}}"],
               "path": ["email"]
             },
-            "description": "Send a generic email via the IMAP-backed EmailService.\n\nBody fields:\n- `to` (string, required)\n- `subject` (string, required)\n- `message` (string, required)\n\nResponse: HTTP 202 with `EmailDeliveryResult` JSON: `{ mailbox, uid?, uidValidity?, seq? }`."
+            "description": "Send a generic email via the SMTP-backed EmailService (nodemailer).\n\nBody fields:\n- `to` (string, required)\n- `subject` (string, required)\n- `message` (string, required)\n\nResponse: HTTP 202 with `EmailDeliveryResult` JSON: `{ messageId, accepted, rejected, response? }`."
+          },
+          "response": []
+        },
+        {
+          "name": "GET /email/test (verify SMTP)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/email/test",
+              "host": ["{{baseUrl}}"],
+              "path": ["email", "test"]
+            },
+            "description": "Verify the SMTP connection and credentials without sending a message.\n\nResponse: HTTP 200 with `{ ok, host, port, secure }`. Returns HTTP 500 if the connection/auth fails."
+          },
+          "response": []
+        },
+        {
+          "name": "POST /email/test (send test email)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"to\": \"{{emailTo}}\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/email/test",
+              "host": ["{{baseUrl}}"],
+              "path": ["email", "test"]
+            },
+            "description": "Send a test email over SMTP. Only `to` is required; `subject` and `message` default to test values.\n\nBody fields:\n- `to` (string, required)\n- `subject` (string, optional)\n- `message` (string, optional)\n\nResponse: HTTP 202 with `EmailDeliveryResult` JSON."
           },
           "response": []
         },

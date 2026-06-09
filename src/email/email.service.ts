@@ -3,15 +3,16 @@ import {
   InternalServerErrorException,
   Logger,
 } from '@nestjs/common';
-import { ImapFlow } from 'imapflow';
-import { randomBytes } from 'crypto';
+import * as nodemailer from 'nodemailer';
+import type { Transporter } from 'nodemailer';
 import type {
   EmailDeliveryResult,
   EmailPayload,
+  SmtpVerifyResult,
   TwoFactorEmailPayload,
 } from './email.types';
 
-interface ImapConfig {
+interface SmtpConfig {
   host: string;
   port: number;
   secure: boolean;
@@ -19,87 +20,62 @@ interface ImapConfig {
   pass: string;
   fromName: string;
   fromAddress: string;
-  mailbox: string;
 }
 
 /**
- * EmailService delivers messages through an IMAP server using `imapflow`'s
- * `append()` command. This is not SMTP transmission — the raw RFC 822
- * message is uploaded directly into the configured mailbox (typically the
- * `Sent` folder). Useful for setups where an outbound pipeline picks up
- * messages from a folder, or for keeping a record of system-generated
- * messages alongside the user's other mail.
+ * EmailService delivers outbound messages through an SMTP server using
+ * `nodemailer`. This service only sends mail — it does not read or receive
+ * any messages.
  */
 @Injectable()
 export class EmailService {
   private readonly logger = new Logger(EmailService.name);
 
-  private readonly config: ImapConfig = {
-    host: process.env.IMAP_HOST ?? 'localhost',
-    port: Number(process.env.IMAP_PORT ?? 993),
-    secure: (process.env.IMAP_SECURE ?? 'true').toLowerCase() !== 'false',
-    user: process.env.IMAP_USER ?? '',
-    pass: process.env.IMAP_PASS ?? '',
+  private readonly config: SmtpConfig = {
+    host: process.env.SMTP_HOST ?? 'localhost',
+    port: Number(process.env.SMTP_PORT ?? 587),
+    secure: (process.env.SMTP_SECURE ?? 'false').toLowerCase() === 'true',
+    user: process.env.SMTP_USER ?? '',
+    pass: process.env.SMTP_PASS ?? '',
     fromName: process.env.EMAIL_FROM_NAME ?? 'wp-playground',
     fromAddress:
-      process.env.EMAIL_FROM_ADDRESS ?? process.env.IMAP_USER ?? 'no-reply@localhost',
-    mailbox: process.env.IMAP_SENT_MAILBOX ?? 'INBOX',
+      process.env.EMAIL_FROM_ADDRESS ??
+      process.env.SMTP_USER ??
+      'no-reply@localhost',
   };
+
+  private transporter: Transporter | null = null;
 
   async sendEmail(payload: EmailPayload): Promise<EmailDeliveryResult> {
     this.assertConfigured();
 
-    const raw = this.buildRawMessage(payload);
-    const client = this.createClient();
+    const transporter = this.getTransporter();
 
     try {
-      await client.connect();
-      const lock = await client.getMailboxLock(this.config.mailbox);
-      try {
-        const result = await client.append(
-          this.config.mailbox,
-          raw,
-          ['\\Seen'],
-          new Date(),
-        );
+      const info = await transporter.sendMail({
+        from: `${this.config.fromName} <${this.config.fromAddress}>`,
+        to: payload.to,
+        subject: payload.subject,
+        text: payload.message,
+      });
 
-        if (result === false) {
-          throw new InternalServerErrorException(
-            `IMAP server refused APPEND to mailbox "${this.config.mailbox}"`,
-          );
-        }
+      this.logger.log(
+        `Email sent (to=${payload.to}, subject="${payload.subject}", messageId=${info.messageId})`,
+      );
 
-        this.logger.log(
-          `Email appended to ${this.config.mailbox} (to=${payload.to}, subject="${payload.subject}", uid=${result.uid})`,
-        );
-
-        return {
-          mailbox: this.config.mailbox,
-          uid: result.uid,
-          uidValidity: result.uidValidity
-            ? Number(result.uidValidity)
-            : undefined,
-          seq: result.seq,
-        };
-      } finally {
-        lock.release();
-      }
+      return {
+        messageId: info.messageId,
+        accepted: (info.accepted ?? []).map(String),
+        rejected: (info.rejected ?? []).map(String),
+        response: info.response,
+      };
     } catch (error) {
       this.logger.error(
         `Failed to deliver email to ${payload.to}: ${(error as Error).message}`,
       );
-      if (error instanceof InternalServerErrorException) {
-        throw error;
-      }
       throw new InternalServerErrorException(
-        `Failed to deliver email via IMAP: ${(error as Error).message}`,
+        `Failed to deliver email via SMTP: ${(error as Error).message}`,
       );
-    } finally {
-      try {
-        await client.logout();
-      } catch {
-        // Swallow logout errors — the message has already been processed.
-      }
     }
   }
 
@@ -120,61 +96,51 @@ export class EmailService {
     return this.sendEmail({ to: payload.to, subject, message });
   }
 
-  private assertConfigured(): void {
-    if (!this.config.user || !this.config.pass) {
+  /**
+   * Verifies that the SMTP connection and credentials are valid without
+   * sending a message. Useful for health checks and configuration testing.
+   */
+  async verifyConnection(): Promise<SmtpVerifyResult> {
+    this.assertConfigured();
+
+    try {
+      await this.getTransporter().verify();
+      this.logger.log(
+        `SMTP connection verified (host=${this.config.host}:${this.config.port})`,
+      );
+      return {
+        ok: true,
+        host: this.config.host,
+        port: this.config.port,
+        secure: this.config.secure,
+      };
+    } catch (error) {
+      this.logger.error(
+        `SMTP connection verification failed: ${(error as Error).message}`,
+      );
       throw new InternalServerErrorException(
-        'IMAP credentials are not configured (set IMAP_USER and IMAP_PASS)',
+        `SMTP connection verification failed: ${(error as Error).message}`,
       );
     }
   }
 
-  private createClient(): ImapFlow {
-    return new ImapFlow({
-      host: this.config.host,
-      port: this.config.port,
-      secure: this.config.secure,
-      auth: { user: this.config.user, pass: this.config.pass },
-      logger: false,
-    });
-  }
-
-  private buildRawMessage({ to, subject, message }: EmailPayload): Buffer {
-    const messageId = `<${randomBytes(12).toString('hex')}@${this.hostnameFromAddress(this.config.fromAddress)}>`;
-    const from = `${this.encodeHeader(this.config.fromName)} <${this.config.fromAddress}>`;
-
-    const headers: Record<string, string> = {
-      From: from,
-      To: to,
-      Subject: this.encodeHeader(subject),
-      Date: new Date().toUTCString(),
-      'Message-ID': messageId,
-      'MIME-Version': '1.0',
-      'Content-Type': 'text/plain; charset=utf-8',
-      'Content-Transfer-Encoding': '8bit',
-    };
-
-    const headerLines = Object.entries(headers)
-      .map(([key, value]) => `${key}: ${value}`)
-      .join('\r\n');
-
-    const body = message.replace(/\r?\n/g, '\r\n');
-
-    return Buffer.from(`${headerLines}\r\n\r\n${body}`, 'utf-8');
-  }
-
-  /**
-   * Encode a header value using RFC 2047 if it contains non-ASCII chars.
-   */
-  private encodeHeader(value: string): string {
-    if (/^[\x20-\x7E]*$/.test(value)) {
-      return value;
+  private assertConfigured(): void {
+    if (!this.config.user || !this.config.pass) {
+      throw new InternalServerErrorException(
+        'SMTP credentials are not configured (set SMTP_USER and SMTP_PASS)',
+      );
     }
-    const encoded = Buffer.from(value, 'utf-8').toString('base64');
-    return `=?UTF-8?B?${encoded}?=`;
   }
 
-  private hostnameFromAddress(address: string): string {
-    const at = address.lastIndexOf('@');
-    return at >= 0 ? address.slice(at + 1) : 'localhost';
+  private getTransporter(): Transporter {
+    if (!this.transporter) {
+      this.transporter = nodemailer.createTransport({
+        host: this.config.host,
+        port: this.config.port,
+        secure: this.config.secure,
+        auth: { user: this.config.user, pass: this.config.pass },
+      });
+    }
+    return this.transporter;
   }
 }

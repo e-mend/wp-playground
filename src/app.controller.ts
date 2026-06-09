@@ -14,6 +14,7 @@ import { EmailService } from './email/email.service';
 import type {
   EmailDeliveryResult,
   EmailPayload,
+  SmtpVerifyResult,
   TwoFactorEmailPayload,
 } from './email/email.types';
 
@@ -63,6 +64,31 @@ export class AppController {
       `Dispatching email to ${payload.to} (subject="${payload.subject}")`,
     );
     return this.emailService.sendEmail(payload);
+  }
+
+  @Get('email/test')
+  @HttpCode(HttpStatus.OK)
+  async verifyEmail(): Promise<SmtpVerifyResult> {
+    this.logger.log('Verifying SMTP connection');
+    return this.emailService.verifyConnection();
+  }
+
+  @Post('email/test')
+  @HttpCode(HttpStatus.ACCEPTED)
+  async sendTestEmail(
+    @Body() payload: Partial<EmailPayload>,
+  ): Promise<EmailDeliveryResult> {
+    if (!payload?.to) {
+      throw new BadRequestException('`to` is required');
+    }
+
+    const subject = payload.subject ?? 'wp-playground SMTP test';
+    const message =
+      payload.message ??
+      'This is a test email sent from wp-playground over SMTP.';
+
+    this.logger.log(`Dispatching test email to ${payload.to}`);
+    return this.emailService.sendEmail({ to: payload.to, subject, message });
   }
 
   @Post('email/two-factor')

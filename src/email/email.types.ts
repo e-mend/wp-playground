@@ -11,8 +11,15 @@ export interface TwoFactorEmailPayload {
 }
 
 export interface EmailDeliveryResult {
-  mailbox: string;
-  uid?: number;
-  uidValidity?: number;
-  seq?: number;
+  messageId: string;
+  accepted: string[];
+  rejected: string[];
+  response?: string;
+}
+
+export interface SmtpVerifyResult {
+  ok: boolean;
+  host: string;
+  port: number;
+  secure: boolean;
 }
