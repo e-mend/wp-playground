@@ -6,8 +6,8 @@ WORKDIR /app
 # Install git (required for GitHub dependencies)
 RUN apt-get update && apt-get install -y git && rm -rf /var/lib/apt/lists/*
 
-# Copy package files
-COPY package*.json ./
+# Copy package files (.npmrc carries legacy-peer-deps for the baileys peer conflict)
+COPY package*.json .npmrc ./
 COPY prisma ./prisma/
 
 # Install dependencies
@@ -30,15 +30,19 @@ WORKDIR /app
 # Install git (required for GitHub dependencies)
 RUN apt-get update && apt-get install -y git && rm -rf /var/lib/apt/lists/*
 
-# Copy package files
-COPY package*.json ./
+# Copy package files (.npmrc carries legacy-peer-deps for the baileys peer conflict)
+COPY package*.json .npmrc ./
 
 # Install only production dependencies
 RUN npm ci --omit=dev
 
-# Copy Prisma schema and generate client
+# Copy Prisma schema and generate client.
+# Pin the CLI to the same version as @prisma/client (6.19.3): this stage runs
+# `npm ci --omit=dev`, so the prisma devDependency is absent and a bare
+# `npx prisma` would fetch the latest major (7.x), which rejects the v6
+# `datasource.url` schema and must match the client version anyway.
 COPY prisma ./prisma/
-RUN npx prisma generate
+RUN npx prisma@6.19.3 generate
 
 # Copy built application from builder stage
 COPY --from=builder /app/dist ./dist

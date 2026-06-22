@@ -1,6 +1,8 @@
+import 'dotenv/config';
 import { NestFactory } from '@nestjs/core';
 import { AppModule } from './app.module';
 import { WPClient } from './client/wp.client';
+import { WhatsAppSendExceptionFilter } from './common/whatsapp-send-exception.filter';
 import { Logger } from '@nestjs/common';
 import './String';
 import { existsSync, mkdirSync } from 'fs';
@@ -15,6 +17,10 @@ async function bootstrap() {
   }
 
   const app = await NestFactory.create(AppModule);
+
+  // Report expected WhatsApp send refusals (anti-ban throttle, 463 time-lock)
+  // as 4xx instead of 500.
+  app.useGlobalFilters(new WhatsAppSendExceptionFilter());
 
   // Initialize WhatsApp Client (use the DI-managed instance so it is shared
   // with controllers/providers that inject WPClient).

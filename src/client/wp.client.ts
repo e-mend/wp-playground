@@ -6,6 +6,7 @@ import makeWASocket, {
   Chat,
   Contact,
   fetchLatestBaileysVersion,
+  WAMessageStatus,
 } from 'baileys';
 import {
   useMongoDBAuthState,
@@ -31,7 +32,6 @@ export class WPClient
   private groupCache: NodeCache = new NodeCache();
   private retryCount: number = 0;
   private maxRetries: number = 3;
-  private authState: any;
   private generalHandler: GeneralHandler;
   private prisma: PrismaClient;
   private isConnecting: boolean = false;
@@ -45,6 +45,11 @@ export class WPClient
   public async destroy(): Promise<void> {
     this.isShuttingDown = true;
     try {
+      // Flush the warm-up state to disk and clear anti-ban timers before we
+      // tear the session down, so the ramp resumes where it left off. Drop the
+      // reference so the next initialize() rebuilds it and reloads from disk.
+      this.antiban?.destroy();
+      this.antiban = undefined as unknown as typeof this.antiban;
       // if (this.socket) {
       //   await this.socket.logout();
       // }
@@ -92,6 +97,11 @@ export class WPClient
         // Add connection timeout
         connectTimeoutMs: 60000,
       });
+
+      // Spin up the anti-ban warm-up orchestrator for this number before we
+      // start routing events. New numbers ramp their daily send volume over the
+      // first week instead of blasting messages from a cold start.
+      this.initAntiBan();
 
       this.prepareEvents();
     } catch (error) {
@@ -212,7 +222,66 @@ export class WPClient
   ): Promise<void> {
     Logger.log(`Message:`, message);
     for (const msg of message.messages) {
+      // Feed inbound messages to the anti-ban reply-ratio / contact-graph
+      // warmers: a healthy two-way conversation ratio is a strong anti-ban
+      // signal, and replying to people who message us is the safest warm-up.
+      const remoteJid = msg.key?.remoteJid;
+      if (!msg.key?.fromMe && remoteJid) {
+        this.antiban?.onIncomingMessage(remoteJid);
+      }
       await this.generalHandler.handle(msg);
+    }
+  }
+
+  /**
+   * Detect WhatsApp's account-restriction ack (error 463 / MissingTcToken /
+   * ReachoutTimelocked) on our outgoing messages.
+   *
+   * Baileys 7.x emits `messages.update` with `status: ERROR` and
+   * `messageStubParameters` containing the error code (`'463'`) and, when
+   * applicable, an `ACCOUNT_RESTRICTED_TEXT` marker. See
+   * `node_modules/baileys/lib/Socket/messages-recv.js` around line 1558:
+   *
+   *   ev.emit('messages.update', [{
+   *     key,
+   *     update: {
+   *       status: WAMessageStatus.ERROR,
+   *       messageStubParameters: [attrs.error, ACCOUNT_RESTRICTED_TEXT?]
+   *     }
+   *   }])
+   *
+   * When we see that, we mark the contact in the in-memory restriction
+   * registry (inherited from `WPCActions`) so `sendTextMessage` will refuse
+   * further sends to that JID until the window expires. Retrying a 463 just
+   * extends the WA-side time-lock — the maintainer commentary is explicit
+   * about this.
+   */
+  async onMessagesUpdate(
+    updates: BaileysEventMap['messages.update'],
+  ): Promise<void> {
+    for (const { key, update } of updates) {
+      const stubParams = update?.messageStubParameters;
+      const is463 =
+        update?.status === WAMessageStatus.ERROR &&
+        Array.isArray(stubParams) &&
+        stubParams.some((p) => String(p) === '463');
+
+      if (!is463) continue;
+
+      const remoteJid = key?.remoteJid;
+      const fromMe = key?.fromMe;
+      const msgId = key?.id;
+
+      Logger.warn(
+        `messages.update: 463 ack for msg=${msgId} remoteJid=${remoteJid} fromMe=${fromMe} stubParams=${JSON.stringify(stubParams)}`,
+      );
+
+      if (fromMe && remoteJid) {
+        this.markContactRestricted(remoteJid);
+        // Let the anti-ban health monitor / timelock guard learn about the 463
+        // so it can raise the ban-risk score and back off future sends.
+        this.antiban?.afterSendFailed('463');
+      }
     }
   }
 
@@ -261,11 +330,17 @@ export class WPClient
 
     if (connection.connection === 'close') {
       Logger.log('Connection closed');
+      const statusCode = (connection.lastDisconnect?.error as any)?.output
+        ?.statusCode;
+      this.antiban?.onDisconnect(
+        statusCode ?? connection.lastDisconnect?.error?.message ?? 'close',
+      );
       await this.handleConnectionClose(connection);
     }
 
     if (connection.connection === 'open') {
       Logger.log('Connection opened successfully');
+      this.antiban?.onReconnect();
       this.retryCount = 0;
     }
 

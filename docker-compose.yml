@@ -71,6 +71,18 @@ services:
     restart: unless-stopped
     ports:
       - "3000:3000"
+    # Persist the baileys-antiban warm-up / rate-limit state on the host so the
+    # ramp survives container recreation (down/up, --build). Without this it
+    # lives only in the container's writable layer and resets to day 1 on every
+    # rebuild. Gitignored (.gitignore: /antiban-state).
+    volumes:
+      - ./antiban-state:/app/antiban-state
+    # Load secrets (SECURE_TRANSPORT_SECRET, GEMINI_API_KEY, SMTP_*, ...) from
+    # .env. It is gitignored/dockerignored, so it is injected at runtime rather
+    # than baked into the image. The explicit `environment:` keys below override
+    # any duplicates here (DATABASE_URL must point at the mongodb service host).
+    env_file:
+      - .env
     environment:
       - DATABASE_URL=mongodb://admin:password@mongodb:27017/wp-playground?authSource=admin&replicaSet=rs0
       - NODE_ENV=production
@@ -83,7 +95,7 @@ services:
       - mongodb-network
     command: >
       sh -c "
-        npx prisma db push &&
+        npx prisma@6.19.3 db push &&
         node dist/main
       "
 

@@ -7,6 +7,8 @@ services:
     volumes:
       - .:/app
       - /app/node_modules
+    env_file:
+      - .env
     environment:
       - DATABASE_URL=mongodb://admin:password@mongodb:27017/wp-playground?authSource=admin&replicaSet=rs0
       - NODE_ENV=development

@@ -10,6 +10,7 @@ import {
 } from '@nestjs/common';
 import { AppService } from './app.service';
 import { WPClient } from './client/wp.client';
+import type { AntiBanStats, WarmUpStatus } from 'baileys-antiban';
 import { EmailService } from './email/email.service';
 import type {
   EmailDeliveryResult,
@@ -47,6 +48,18 @@ export class AppController {
 
     this.logger.log(`Dispatching WhatsApp message to ${to}`);
     await this.wpClient.sendTextMessage({ to, message: payload.message });
+  }
+
+  @Get('whatsapp/warmup')
+  @HttpCode(HttpStatus.OK)
+  getWhatsappWarmup(): WarmUpStatus {
+    return this.wpClient.getWarmupStatus();
+  }
+
+  @Get('whatsapp/antiban')
+  @HttpCode(HttpStatus.OK)
+  getWhatsappAntiBan(): AntiBanStats {
+    return this.wpClient.getAntiBanStats();
   }
 
   @Post('email')

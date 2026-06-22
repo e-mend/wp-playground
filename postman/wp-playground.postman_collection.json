@@ -98,6 +98,34 @@
             "description": "Dispatch a WhatsApp text message via the connected Baileys socket.\n\nBody fields:\n- `to` (string, required): bare phone (e.g. `5511999999999`) or full JID (`...@s.whatsapp.net`).\n- `message` (string, required): the text to send.\n\nResponse: HTTP 202 with no body."
           },
           "response": []
+        },
+        {
+          "name": "GET /whatsapp/warmup (warm-up status)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/whatsapp/warmup",
+              "host": ["{{baseUrl}}"],
+              "path": ["whatsapp", "warmup"]
+            },
+            "description": "Current warm-up status for this number from the baileys-antiban orchestrator: phase, day, today's cap and how many messages have been sent. The orchestrator is initialized on demand, so this is safe to call before the socket connects.\n\nResponse: HTTP 200 with `WarmUpStatus` JSON (`{ phase, day, dailyCap, sentToday, ... }`)."
+          },
+          "response": []
+        },
+        {
+          "name": "GET /whatsapp/antiban (anti-ban stats)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/whatsapp/antiban",
+              "host": ["{{baseUrl}}"],
+              "path": ["whatsapp", "antiban"]
+            },
+            "description": "Full anti-ban stats from baileys-antiban: warm-up progress plus rate limiter, health, and related counters. The orchestrator is initialized on demand, so this is safe to call before the socket connects.\n\nResponse: HTTP 200 with `AntiBanStats` JSON (includes the `warmUp` block returned by `/whatsapp/warmup`)."
+          },
+          "response": []
         }
       ]
     },
