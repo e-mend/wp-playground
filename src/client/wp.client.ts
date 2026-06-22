@@ -25,17 +25,25 @@ import { toPlain } from 'src/Utils';
 
 export type WPClientType = typeof WPClient;
 
+/** Number of reconnect attempts that use the fast cadence before slowing down. */
+const FAST_RETRY_ATTEMPTS = 10;
+/** Delay between the first {@link FAST_RETRY_ATTEMPTS} reconnect attempts (1 min). */
+const FAST_RETRY_DELAY_MS = 60_000;
+/** Delay between every reconnect attempt after the first ten (30 min). */
+const SLOW_RETRY_DELAY_MS = 30 * 60_000;
+
 export class WPClient
   extends WPCActions
   implements OnModuleInit, OnModuleDestroy
 {
   private groupCache: NodeCache = new NodeCache();
   private retryCount: number = 0;
-  private maxRetries: number = 3;
   private generalHandler: GeneralHandler;
   private prisma: PrismaClient;
   private isConnecting: boolean = false;
   private isShuttingDown: boolean = false;
+  private isReconnecting: boolean = false;
+  private isClearingSession: boolean = false;
 
   constructor(sessionId: string = 'default') {
     super(sessionId);
@@ -144,8 +152,80 @@ export class WPClient
     await this.socket.logout();
   }
 
+  /** The session identifier this client instance is bound to. */
+  getSessionId(): string {
+    return this.sessionId;
+  }
+
   /**
-   * Handle connection close with retry logic
+   * Inspect the session as it lives in the shared database. In a multi-container
+   * deployment the persisted `baileys_auth_keys` rows are the source of truth,
+   * so `exists`/`keyCount` reflect the DB rather than this container's socket.
+   * `connected` reports whether *this* instance currently holds a live socket.
+   */
+  async getSessionInfo(): Promise<{
+    sessionId: string;
+    exists: boolean;
+    keyCount: number;
+    connected: boolean;
+  }> {
+    const keyCount = await this.prisma.baileysAuthKey.count({
+      where: { sessionId: this.sessionId },
+    });
+
+    return {
+      sessionId: this.sessionId,
+      exists: keyCount > 0,
+      keyCount,
+      connected: Boolean(this.socket?.user?.id),
+    };
+  }
+
+  /**
+   * Clear the session everywhere and bring the client back up with a fresh QR.
+   *
+   * The session is persisted in the shared `baileys_auth_keys` collection (the
+   * source of truth for a multi-container deployment), so we both wipe those DB
+   * rows and tear down this container's in-memory socket / anti-ban state. We
+   * then re-initialize so a new QR is produced for re-pairing.
+   */
+  async clearSession(): Promise<void> {
+    Logger.warn(`Clearing session "${this.sessionId}" (DB keys + local state)`);
+
+    // Suppress the auto-reconnect that the intentional socket close below would
+    // otherwise trigger via onConnectionUpdate -> handleConnectionClose.
+    this.isClearingSession = true;
+    try {
+      try {
+        this.socket?.end(undefined);
+      } catch (error) {
+        Logger.warn('Error closing socket during clearSession:', error);
+      }
+
+      // Flush + drop the anti-ban orchestrator so it rebuilds on next init.
+      this.antiban?.destroy();
+      this.antiban = undefined as unknown as typeof this.antiban;
+
+      // Wipe the persisted session from the shared database.
+      await clearSessionData(this.sessionId);
+
+      this.retryCount = 0;
+    } finally {
+      this.isClearingSession = false;
+    }
+
+    // Bring the client back up so a fresh QR is generated for re-pairing.
+    await this.initialize();
+  }
+
+  /**
+   * Handle connection close by reconnecting indefinitely.
+   *
+   * We never give up on the connection: the back-off schedule is 1 minute for
+   * the first {@link FAST_RETRY_ATTEMPTS} attempts and 30 minutes for every
+   * attempt after that. `retryCount` resets to 0 once the connection opens
+   * again (see {@link onConnectionUpdate}) so a healthy session always restarts
+   * from the fast cadence.
    */
   private async handleConnectionClose(
     connection: BaileysEventMap['connection.update'],
@@ -170,47 +250,56 @@ export class WPClient
       Logger.warn(
         'Session conflict detected - another instance may be running',
       );
-      Logger.warn('Clearing session data and waiting longer before retry...');
-      // await clearSessionData(this.sessionId);
-      this.retryCount = 0;
-
-      await new Promise((resolve) => setTimeout(resolve, 15000));
     } else if (isAuthError) {
-      Logger.warn('Authentication error detected, clearing session data...');
-      // await clearSessionData(this.sessionId);
-      this.retryCount = 0;
+      Logger.warn('Authentication error detected on the session');
     }
 
-    if (this.retryCount < this.maxRetries) {
-      this.retryCount++;
-      Logger.warn(
-        `Connection closed. Attempting retry ${this.retryCount}/${this.maxRetries}...`,
-      );
+    await this.reconnect();
+  }
 
-      // Use different retry delays based on error type
-      const retryDelay = isConflictError ? 20000 : 5000;
-      await new Promise((resolve) => setTimeout(resolve, retryDelay));
+  /**
+   * Reconnect loop with an indefinite back-off schedule (1 min for the first
+   * {@link FAST_RETRY_ATTEMPTS} attempts, then 30 min). Guarded by
+   * `isReconnecting` so overlapping close events cannot spawn parallel loops.
+   * Returns as soon as `initialize()` rebuilds the socket — any further drop
+   * re-enters through a new `connection.update` close event — or as soon as the
+   * client is shutting down / clearing its session.
+   */
+  private async reconnect(): Promise<void> {
+    if (this.isReconnecting) {
+      Logger.warn('Reconnect already in progress, skipping duplicate trigger');
+      return;
+    }
 
-      try {
-        await this.initialize();
-        Logger.log(`Retry ${this.retryCount} successful`);
-      } catch (error) {
-        Logger.error(`Retry ${this.retryCount} failed:`, error);
+    this.isReconnecting = true;
+    try {
+      while (!this.isShuttingDown && !this.isClearingSession) {
+        this.retryCount++;
+        const retryDelayMs =
+          this.retryCount <= FAST_RETRY_ATTEMPTS
+            ? FAST_RETRY_DELAY_MS
+            : SLOW_RETRY_DELAY_MS;
 
-        if (this.retryCount >= this.maxRetries) {
-          await this.destroy();
+        Logger.warn(
+          `Connection closed. Reconnect attempt ${this.retryCount} in ` +
+            `${Math.round(retryDelayMs / 60_000)} min...`,
+        );
+        await new Promise((resolve) => setTimeout(resolve, retryDelayMs));
+
+        if (this.isShuttingDown || this.isClearingSession) break;
+
+        try {
           await this.initialize();
-          Logger.error(
-            'Maximum retry attempts reached. Stopping reconnection attempts and creating a new session.',
+          Logger.log(
+            `Reconnect attempt ${this.retryCount} initialized successfully`,
           );
+          return;
+        } catch (error) {
+          Logger.error(`Reconnect attempt ${this.retryCount} failed:`, error);
         }
       }
-    } else {
-      await this.destroy();
-      await this.initialize();
-      Logger.error(
-        'Maximum retry attempts reached. Connection will not be retried and creating a new session.',
-      );
+    } finally {
+      this.isReconnecting = false;
     }
   }
 
@@ -335,6 +424,16 @@ export class WPClient
       this.antiban?.onDisconnect(
         statusCode ?? connection.lastDisconnect?.error?.message ?? 'close',
       );
+
+      // Skip auto-reconnect when we closed the socket on purpose (shutdown or a
+      // session clear that re-initializes itself).
+      if (this.isShuttingDown || this.isClearingSession) {
+        Logger.log(
+          'Connection closed intentionally (shutdown/clear) — skipping reconnect',
+        );
+        return;
+      }
+
       await this.handleConnectionClose(connection);
     }
 

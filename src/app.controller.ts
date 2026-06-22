@@ -2,6 +2,7 @@ import {
   BadRequestException,
   Body,
   Controller,
+  Delete,
   Get,
   HttpCode,
   HttpStatus,
@@ -60,6 +61,28 @@ export class AppController {
   @HttpCode(HttpStatus.OK)
   getWhatsappAntiBan(): AntiBanStats {
     return this.wpClient.getAntiBanStats();
+  }
+
+  @Get('whatsapp/session')
+  @HttpCode(HttpStatus.OK)
+  getWhatsappSession(): Promise<{
+    sessionId: string;
+    exists: boolean;
+    keyCount: number;
+    connected: boolean;
+  }> {
+    return this.wpClient.getSessionInfo();
+  }
+
+  @Delete('whatsapp/session')
+  @HttpCode(HttpStatus.OK)
+  async clearWhatsappSession(): Promise<{
+    cleared: boolean;
+    sessionId: string;
+  }> {
+    this.logger.warn('Clearing WhatsApp session (DB + local) and re-initializing');
+    await this.wpClient.clearSession();
+    return { cleared: true, sessionId: this.wpClient.getSessionId() };
   }
 
   @Post('email')
