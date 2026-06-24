@@ -25,6 +25,13 @@ import { toPlain } from 'src/Utils';
 
 export type WPClientType = typeof WPClient;
 
+/**
+ * Number of initial reconnect attempts that fire immediately (no delay). These
+ * cover the expected post-login restart: WhatsApp closes the stream with a 515
+ * "restart required" right after the credentials are saved, so we want to come
+ * back up instantly instead of waiting a full minute.
+ */
+const IMMEDIATE_RETRY_ATTEMPTS = 3;
 /** Number of reconnect attempts that use the fast cadence before slowing down. */
 const FAST_RETRY_ATTEMPTS = 10;
 /** Delay between the first {@link FAST_RETRY_ATTEMPTS} reconnect attempts (1 min). */
@@ -275,15 +282,25 @@ export class WPClient
     try {
       while (!this.isShuttingDown && !this.isClearingSession) {
         this.retryCount++;
-        const retryDelayMs =
-          this.retryCount <= FAST_RETRY_ATTEMPTS
-            ? FAST_RETRY_DELAY_MS
-            : SLOW_RETRY_DELAY_MS;
+        let retryDelayMs: number;
+        if (this.retryCount <= IMMEDIATE_RETRY_ATTEMPTS) {
+          retryDelayMs = 0;
+        } else if (this.retryCount <= FAST_RETRY_ATTEMPTS) {
+          retryDelayMs = FAST_RETRY_DELAY_MS;
+        } else {
+          retryDelayMs = SLOW_RETRY_DELAY_MS;
+        }
 
-        Logger.warn(
-          `Connection closed. Reconnect attempt ${this.retryCount} in ` +
-            `${Math.round(retryDelayMs / 60_000)} min...`,
-        );
+        if (retryDelayMs === 0) {
+          Logger.warn(
+            `Connection closed. Reconnect attempt ${this.retryCount} immediately...`,
+          );
+        } else {
+          Logger.warn(
+            `Connection closed. Reconnect attempt ${this.retryCount} in ` +
+              `${Math.round(retryDelayMs / 60_000)} min...`,
+          );
+        }
         await new Promise((resolve) => setTimeout(resolve, retryDelayMs));
 
         if (this.isShuttingDown || this.isClearingSession) break;
