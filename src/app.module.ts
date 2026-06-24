@@ -9,6 +9,9 @@ import { TestModeService } from './test-mode/test-mode.service';
 import { GeminiModule } from './gemini/gemini.module';
 import { SecureTransportModule } from './secure-transport/secure-transport.module';
 import { SecureTransportController } from './secure-transport/secure-transport.controller';
+import { WarmupController } from './warmup/warmup.controller';
+import { WarmupService } from './warmup/warmup.service';
+import { TrustedPhonesStore } from './warmup/trusted-phones.store';
 
 @Module({
   imports: [
@@ -17,8 +20,19 @@ import { SecureTransportController } from './secure-transport/secure-transport.c
     GeminiModule,
     SecureTransportModule,
   ],
-  controllers: [AppController, TestModeController, SecureTransportController],
+  controllers: [
+    AppController,
+    TestModeController,
+    SecureTransportController,
+    WarmupController,
+  ],
   exports: [WPClient],
-  providers: [AppService, WPClient, TestModeService],
+  providers: [
+    AppService,
+    WPClient,
+    TestModeService,
+    WarmupService,
+    TrustedPhonesStore,
+  ],
 })
 export class AppModule {}

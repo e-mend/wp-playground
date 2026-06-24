@@ -2,7 +2,7 @@
   "info": {
     "_postman_id": "0b2c9f4e-7a1d-4f4a-9b8a-1d2c3e4f5a6b",
     "name": "wp-playground",
-    "description": "HTTP endpoints exposed by the wp-playground NestJS service: health, WhatsApp dispatch, email dispatch, the in-memory Test Mode toggle, and the encrypted Secure Transport channel used by service-app to ship sensitive payloads (2FA codes) for delivery.",
+    "description": "HTTP endpoints exposed by the wp-playground NestJS service: health, WhatsApp dispatch, email dispatch, the in-memory Test Mode toggle, the daily Warmup job over trusted numbers, and the encrypted Secure Transport channel used by service-app to ship sensitive payloads (2FA codes) for delivery.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "variable": [
@@ -16,6 +16,12 @@
       "value": "5511999999999",
       "type": "string",
       "description": "WhatsApp recipient. Either a bare number (will be suffixed with @s.whatsapp.net server-side) or a full JID like 5511999999999@s.whatsapp.net."
+    },
+    {
+      "key": "trustedPhone",
+      "value": "5511999999999",
+      "type": "string",
+      "description": "Trusted recipient for the daily warmup job. Bare number or full JID. Used when adding/removing numbers via /warmup/phones."
     },
     {
       "key": "emailTo",
@@ -351,6 +357,132 @@
               "path": ["test-mode", "gemini"]
             },
             "description": "Diagnostic endpoint that runs an arbitrary prompt through `GeminiService.generateMessageDetailed` and returns full status info — useful to verify `GEMINI_API_KEY`, model availability, and surface API errors.\n\nBody (all optional):\n- `prompt` (string): defaults to `\"return a random carl jung quote\"`.\n- `model` (string): defaults to `gemini-2.5-flash-lite`.\n\nResponse (HTTP 200 in all cases):\n```\n{\n  \"prompt\": \"...\",\n  \"ok\": true|false,\n  \"available\": true|false,   // false when GEMINI_API_KEY is unset\n  \"model\": \"gemini-2.5-flash-lite\",\n  \"text\": \"...\" | null,\n  \"error\": null | \"<error message>\"\n}\n```"
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Warmup",
+      "description": "Self-running daily warmup job. A cron (`EVERY_DAY_AT_9AM`) sends a friendly message (Gemini-generated, with a static fallback) to every trusted number to keep the WhatsApp session active. State and the trusted-number list are persisted in `data/trusted-phones.json` and survive restarts. Sends go through the anti-ban-gated WhatsApp client.",
+      "item": [
+        {
+          "name": "GET /warmup (state)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/warmup",
+              "host": ["{{baseUrl}}"],
+              "path": ["warmup"]
+            },
+            "description": "Return the current warmup state: `{ enabled, phones, lastRunAt, lastRunResult }`.\n\n- `phones`: array of `{ jid, input, addedAt }`.\n- `lastRunResult`: `{ ranAt, attempted, sent, failed, skippedDisabled }` from the most recent run in this process (null until it runs)."
+          },
+          "response": []
+        },
+        {
+          "name": "POST /warmup — activate",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"enabled\": true\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/warmup",
+              "host": ["{{baseUrl}}"],
+              "path": ["warmup"]
+            },
+            "description": "Activate the daily warmup job. While enabled, the cron sends a warmup message to each trusted number once per day.\n\nBody fields:\n- `enabled` (boolean, required): `true` to activate.\n\nResponse: HTTP 200 with the updated `WarmupState`."
+          },
+          "response": []
+        },
+        {
+          "name": "POST /warmup — deactivate",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"enabled\": false\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/warmup",
+              "host": ["{{baseUrl}}"],
+              "path": ["warmup"]
+            },
+            "description": "Deactivate the daily warmup job. The cron still fires daily but no-ops while disabled.\n\nBody fields:\n- `enabled` (boolean, required): `false` to deactivate.\n\nResponse: HTTP 200 with the updated `WarmupState`."
+          },
+          "response": []
+        },
+        {
+          "name": "POST /warmup/phones (add trusted number)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"phone\": \"{{trustedPhone}}\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/warmup/phones",
+              "host": ["{{baseUrl}}"],
+              "path": ["warmup", "phones"]
+            },
+            "description": "Add a trusted number to the warmup list. The number is validated against WhatsApp (`resolveJid`) and stored as a canonical JID; duplicates are ignored.\n\nBody fields:\n- `phone` (string, required): bare phone or full JID.\n\nResponse: HTTP 200 with the updated `WarmupState`. Returns HTTP 400 if `phone` is missing or the number is not registered on WhatsApp."
+          },
+          "response": []
+        },
+        {
+          "name": "DELETE /warmup/phones (remove trusted number)",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"phone\": \"{{trustedPhone}}\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/warmup/phones",
+              "host": ["{{baseUrl}}"],
+              "path": ["warmup", "phones"]
+            },
+            "description": "Remove a trusted number from the warmup list. Matches against either the original `input` or the stored JID.\n\nBody fields:\n- `phone` (string, required): the bare phone/JID used when adding.\n\nResponse: HTTP 200 with the updated `WarmupState`. Removing a non-existent number is a no-op (still HTTP 200)."
+          },
+          "response": []
+        },
+        {
+          "name": "POST /warmup/run (trigger now)",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/warmup/run",
+              "host": ["{{baseUrl}}"],
+              "path": ["warmup", "run"]
+            },
+            "description": "Manually trigger a warmup run immediately instead of waiting for the daily cron. Useful for testing.\n\nIf warmup is disabled, the run is skipped and returns `skippedDisabled: true`.\n\nResponse: HTTP 200 with `WarmupRunResult`: `{ ranAt, attempted, sent, failed, skippedDisabled }`."
           },
           "response": []
         }

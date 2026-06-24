@@ -60,3 +60,6 @@ report.[0-9]*.[0-9]*.[0-9]*.[0-9]*.json
 
 # baileys-antiban persisted warm-up / rate-limit state (per session)
 /antiban-state
+
+# warmup job runtime config (keep the *.example.json template)
+/data/trusted-phones.json
