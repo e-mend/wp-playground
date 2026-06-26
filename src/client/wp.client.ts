@@ -25,19 +25,12 @@ import { toPlain } from 'src/Utils';
 
 export type WPClientType = typeof WPClient;
 
-/**
- * Number of initial reconnect attempts that fire immediately (no delay). These
- * cover the expected post-login restart: WhatsApp closes the stream with a 515
- * "restart required" right after the credentials are saved, so we want to come
- * back up instantly instead of waiting a full minute.
- */
-const IMMEDIATE_RETRY_ATTEMPTS = 3;
 /** Number of reconnect attempts that use the fast cadence before slowing down. */
-const FAST_RETRY_ATTEMPTS = 10;
-/** Delay between the first {@link FAST_RETRY_ATTEMPTS} reconnect attempts (1 min). */
-const FAST_RETRY_DELAY_MS = 20_000;
-/** Delay between every reconnect attempt after the first ten (30 min). */
-const SLOW_RETRY_DELAY_MS = 30 * 60_000;
+const FAST_RETRY_ATTEMPTS = 3;
+/** Delay between the first {@link FAST_RETRY_ATTEMPTS} reconnect attempts. */
+const FAST_RETRY_DELAY_MS = 5_000;
+/** Delay between every reconnect attempt after the fast ones. */
+const SLOW_RETRY_DELAY_MS = 60_000;
 /**
  * Hard cap on reconnect attempts. Once exceeded we give up and leave the
  * connection down until the process is restarted (e.g. a Docker restart).
@@ -270,12 +263,15 @@ export class WPClient
   }
 
   /**
-   * Reconnect loop with an indefinite back-off schedule (1 min for the first
-   * {@link FAST_RETRY_ATTEMPTS} attempts, then 30 min). Guarded by
-   * `isReconnecting` so overlapping close events cannot spawn parallel loops.
-   * Returns as soon as `initialize()` rebuilds the socket — any further drop
-   * re-enters through a new `connection.update` close event — or as soon as the
-   * client is shutting down / clearing its session.
+   * Reconnect loop with a capped back-off schedule: the first
+   * {@link FAST_RETRY_ATTEMPTS} attempts use {@link FAST_RETRY_DELAY_MS}, the
+   * rest use {@link SLOW_RETRY_DELAY_MS}, and the loop gives up entirely once
+   * {@link MAX_RETRY_ATTEMPTS} is exceeded (leaving the connection down until
+   * the process restarts). Guarded by `isReconnecting` so overlapping close
+   * events cannot spawn parallel loops. Returns as soon as `initialize()`
+   * rebuilds the socket — any further drop re-enters through a new
+   * `connection.update` close event — or as soon as the client is shutting
+   * down / clearing its session.
    */
   private async reconnect(): Promise<void> {
     if (this.isReconnecting) {
@@ -296,25 +292,15 @@ export class WPClient
           return;
         }
 
-        let retryDelayMs: number;
-        if (this.retryCount <= IMMEDIATE_RETRY_ATTEMPTS) {
-          retryDelayMs = 2000;
-        } else if (this.retryCount <= FAST_RETRY_ATTEMPTS) {
-          retryDelayMs = FAST_RETRY_DELAY_MS;
-        } else {
-          retryDelayMs = SLOW_RETRY_DELAY_MS;
-        }
+        const retryDelayMs =
+          this.retryCount <= FAST_RETRY_ATTEMPTS
+            ? FAST_RETRY_DELAY_MS
+            : SLOW_RETRY_DELAY_MS;
 
-        if (retryDelayMs === 0) {
-          Logger.warn(
-            `Connection closed. Reconnect attempt ${this.retryCount} immediately...`,
-          );
-        } else {
-          Logger.warn(
-            `Connection closed. Reconnect attempt ${this.retryCount} in ` +
-              `${Math.round(retryDelayMs / 60_000)} min...`,
-          );
-        }
+        Logger.warn(
+          `Connection closed. Reconnect attempt ${this.retryCount} in ` +
+            `${Math.round(retryDelayMs / 1000)}s...`,
+        );
         await new Promise((resolve) => setTimeout(resolve, retryDelayMs));
 
         if (this.isShuttingDown || this.isClearingSession) break;
