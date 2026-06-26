@@ -35,9 +35,14 @@ const IMMEDIATE_RETRY_ATTEMPTS = 3;
 /** Number of reconnect attempts that use the fast cadence before slowing down. */
 const FAST_RETRY_ATTEMPTS = 10;
 /** Delay between the first {@link FAST_RETRY_ATTEMPTS} reconnect attempts (1 min). */
-const FAST_RETRY_DELAY_MS = 60_000;
+const FAST_RETRY_DELAY_MS = 20_000;
 /** Delay between every reconnect attempt after the first ten (30 min). */
 const SLOW_RETRY_DELAY_MS = 30 * 60_000;
+/**
+ * Hard cap on reconnect attempts. Once exceeded we give up and leave the
+ * connection down until the process is restarted (e.g. a Docker restart).
+ */
+const MAX_RETRY_ATTEMPTS = 6;
 
 export class WPClient
   extends WPCActions
@@ -282,9 +287,18 @@ export class WPClient
     try {
       while (!this.isShuttingDown && !this.isClearingSession) {
         this.retryCount++;
+
+        if (this.retryCount > MAX_RETRY_ATTEMPTS) {
+          Logger.error(
+            `Reconnect failed after ${MAX_RETRY_ATTEMPTS} attempts. ` +
+              'Giving up until the process is restarted.',
+          );
+          return;
+        }
+
         let retryDelayMs: number;
         if (this.retryCount <= IMMEDIATE_RETRY_ATTEMPTS) {
-          retryDelayMs = 0;
+          retryDelayMs = 2000;
         } else if (this.retryCount <= FAST_RETRY_ATTEMPTS) {
           retryDelayMs = FAST_RETRY_DELAY_MS;
         } else {
