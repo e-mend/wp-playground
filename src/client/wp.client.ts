@@ -43,7 +43,11 @@ export class WPClient
 {
   private groupCache: NodeCache = new NodeCache();
   private retryCount: number = 0;
-  private generalHandler: GeneralHandler;
+  private generalHandler: GeneralHandler = new GeneralHandler({
+    shouldSaveMessage: true,
+    adminSessionId: '',
+    client: this,
+  });
   private prisma: PrismaClient;
   private isConnecting: boolean = false;
   private isShuttingDown: boolean = false;
@@ -102,7 +106,7 @@ export class WPClient
 
       this.socket = makeWASocket({
         version,
-        browser: Browsers.windows('Desktop'),
+        browser: Browsers.windows('Chrome'),
         auth: this.authState.state,
         logger: P(),
         cachedGroupMetadata: (jid) => Promise.resolve(this.groupCache.get(jid)),
