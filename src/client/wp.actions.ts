@@ -1,6 +1,7 @@
 import {
   AuthenticationState,
   proto,
+  WAMessage,
   WAMessageKey,
   WASocket,
 } from 'baileys';
@@ -14,7 +15,12 @@ import {
   type WarmUpStatus,
 } from 'baileys-antiban';
 import type { SendTextMessageConfig } from './baileys-types';
-import { ContactRestrictedError, SendBlockedError } from './wp.errors';
+import {
+  ContactRestrictedError,
+  NotOnWhatsAppError,
+  SendBlockedError,
+} from './wp.errors';
+import { isPreResolvedJid, normalizeDestination } from './jid';
 import { Logger } from '@nestjs/common';
 
 export type SendImageConfig = {
@@ -347,17 +353,27 @@ export class WPCActions {
    * Without this step `sendMessage` silently appends a local PENDING_SEND
    * message that is never acked by the server (see "USync fetch yielded no
    * results for pending PNs" in the logs).
+   *
+   * Groups and LIDs are already canonical and are returned untouched —
+   * `onWhatsApp` only resolves individual phone numbers and reports "no match"
+   * for a group id.
    */
   async resolveJid(input: string): Promise<string> {
-    const phoneOrJid = input.split('@')[0];
+    const destination = normalizeDestination(input);
+    if (isPreResolvedJid(destination)) {
+      return destination;
+    }
+
+    const phoneOrJid = destination.split('@')[0];
     const results = await this.socket.onWhatsApp(phoneOrJid);
     const [match] = results ?? [];
     if (!match?.exists) {
-      throw new Error(
+      throw new NotOnWhatsAppError(
         `Number ${input} is not registered on WhatsApp (onWhatsApp returned no match)`,
+        input,
       );
     }
-    if (match.jid !== input) {
+    if (match.jid !== destination) {
       Logger.log(`Resolved ${input} -> ${match.jid}`);
     }
     return match.jid;
@@ -376,8 +392,16 @@ export class WPCActions {
    *   3. Inspect the stored `tctoken/<lid>` so the bot logs whether the
    *      outgoing stanza will carry a tctoken (Baileys attaches it
    *      automatically inside `messages-send.js`, but visibility matters).
+   *
+   * Returns the message Baileys built for the send, so callers that need the
+   * resulting id (the MCP tools report `{messageId, timestamp}`) do not have to
+   * wait for the `messages.upsert` echo.
    */
-  async sendTextMessage({ message, to, quoted }: SendTextMessageConfig) {
+  async sendTextMessage({
+    message,
+    to,
+    quoted,
+  }: SendTextMessageConfig): Promise<WAMessage | undefined> {
     let jid: string;
     try {
       jid = await this.resolveJid(to);
@@ -417,7 +441,7 @@ export class WPCActions {
 
     try {
       Logger.log(`Sending text message to ${jid}: ${message}`);
-      await this.gateOutgoing(jid, message, () =>
+      return await this.gateOutgoing(jid, message, () =>
         this.socket.sendMessage(
           jid,
           { text: message },

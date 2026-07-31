@@ -32,3 +32,37 @@ export class ContactRestrictedError extends WhatsAppSendError {
     super(message);
   }
 }
+
+/**
+ * The caller supplied a destination we cannot turn into a WhatsApp JID — an
+ * empty string, a non-numeric phone, or a JID kind we refuse to send to
+ * (`status@broadcast` and friends).
+ */
+export class InvalidJidError extends WhatsAppSendError {}
+
+/** `onWhatsApp()` reported the number is not registered on WhatsApp. */
+export class NotOnWhatsAppError extends WhatsAppSendError {
+  constructor(
+    message: string,
+    readonly input: string,
+  ) {
+    super(message);
+  }
+}
+
+/**
+ * A reply targeted a message id the store cannot resolve — either it was never
+ * stored or its TTL elapsed. Baileys needs the full original `WAMessage` to
+ * build the quote, so there is no way to proceed from the id alone.
+ */
+export class QuotedMessageNotFoundError extends WhatsAppSendError {
+  constructor(
+    message: string,
+    readonly quotedMessageId: string,
+  ) {
+    super(message);
+  }
+}
+
+/** The Baileys socket for the target instance is not currently connected. */
+export class InstanceDisconnectedError extends WhatsAppSendError {}

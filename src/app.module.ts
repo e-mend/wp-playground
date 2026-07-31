@@ -1,7 +1,8 @@
 import { Module } from '@nestjs/common';
 import { AppController } from './app.controller';
 import { AppService } from './app.service';
-import { WPClient } from './client/wp.client';
+import { WPModule } from './client/wp.module';
+import { McpModule } from './mcp/mcp.module';
 import { EmailModule } from './email/email.module';
 import { ScheduleModule } from '@nestjs/schedule';
 import { TestModeController } from './test-mode/test-mode.controller';
@@ -15,6 +16,8 @@ import { TrustedPhonesStore } from './warmup/trusted-phones.store';
 
 @Module({
   imports: [
+    WPModule,
+    McpModule,
     EmailModule,
     ScheduleModule.forRoot(),
     GeminiModule,
@@ -26,13 +29,7 @@ import { TrustedPhonesStore } from './warmup/trusted-phones.store';
     SecureTransportController,
     WarmupController,
   ],
-  exports: [WPClient],
-  providers: [
-    AppService,
-    WPClient,
-    TestModeService,
-    WarmupService,
-    TrustedPhonesStore,
-  ],
+  exports: [WPModule],
+  providers: [AppService, TestModeService, WarmupService, TrustedPhonesStore],
 })
 export class AppModule {}

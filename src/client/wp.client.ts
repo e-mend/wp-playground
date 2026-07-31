@@ -20,6 +20,7 @@ import { WPCActions } from './wp.actions';
 import QRCode from 'qrcode';
 import NodeCache from 'node-cache';
 import { GeneralHandler } from './message-handler/general-handler';
+import { MessageStore } from './message-store';
 import { PrismaClient } from '@prisma/client';
 import { toPlain } from 'src/Utils';
 
@@ -49,14 +50,34 @@ export class WPClient
     client: this,
   });
   private prisma: PrismaClient;
+  private readonly messageStore: MessageStore;
   private isConnecting: boolean = false;
   private isShuttingDown: boolean = false;
   private isReconnecting: boolean = false;
   private isClearingSession: boolean = false;
 
-  constructor(sessionId: string = 'default') {
+  constructor(sessionId: string = process.env.LUNA_SESSION ?? 'default') {
     super(sessionId);
     this.prisma = new PrismaClient();
+    this.messageStore = new MessageStore(sessionId);
+  }
+
+  /**
+   * The reply-resolution store for this session. Consumers that need to quote a
+   * message (the MCP `reply_*` tools) look it up here by WhatsApp message id.
+   */
+  getMessageStore(): MessageStore {
+    return this.messageStore;
+  }
+
+  /** True when this instance holds a live, logged-in socket. */
+  isConnected(): boolean {
+    return Boolean(this.socket?.user?.id);
+  }
+
+  /** This instance's own JID; undefined until the socket has logged in. */
+  getSelfJid(): string | undefined {
+    return this.socket?.user?.id;
   }
 
   public async destroy(): Promise<void> {
@@ -119,6 +140,10 @@ export class WPClient
       // start routing events. New numbers ramp their daily send volume over the
       // first week instead of blasting messages from a cold start.
       this.initAntiBan();
+
+      // Runs after `prisma db push`, which may drop indexes it does not know
+      // about — including the TTL index the reply store depends on.
+      await this.messageStore.ensureIndexes();
 
       this.prepareEvents();
     } catch (error) {
@@ -331,6 +356,7 @@ export class WPClient
     message: BaileysEventMap['messages.upsert'],
   ): Promise<void> {
     Logger.log(`Message:`, message);
+    const selfJid = this.socket?.user?.id;
     for (const msg of message.messages) {
       // Feed inbound messages to the anti-ban reply-ratio / contact-graph
       // warmers: a healthy two-way conversation ratio is a strong anti-ban
@@ -338,6 +364,11 @@ export class WPClient
       const remoteJid = msg.key?.remoteJid;
       if (!msg.key?.fromMe && remoteJid) {
         this.antiban?.onIncomingMessage(remoteJid);
+      }
+      // Both directions are stored: a reply may quote something a friend said
+      // or something Luna said earlier.
+      if (selfJid) {
+        await this.messageStore.save(msg, selfJid);
       }
       await this.generalHandler.handle(msg);
     }

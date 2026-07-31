@@ -57,8 +57,24 @@ model Message {
   type      String
   waMsgId   String
   raw       Json
+  /** Baileys auth-state session that observed or sent this message. */
+  sessionId String?
+  /** JID of the chat the message belongs to; a reply is addressed here. */
+  chatJid   String?
+  /**
+   * Protobuf-encoded WAMessage (base64). `raw` is lossy — Buffers become
+   * base64 strings and empty values are dropped — so reply tools rehydrate the
+   * quoted message from this instead.
+   */
+  protoB64  String?
+  /**
+   * Eviction deadline for the reply-resolution store. Enforced by a MongoDB TTL
+   * index that Prisma cannot express; see MessageStore.ensureIndexes().
+   */
+  expiresAt DateTime?
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
+  @@index([sessionId, waMsgId])
   @@map("messages")
 }
